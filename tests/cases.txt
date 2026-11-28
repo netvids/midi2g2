@@ -38,3 +38,8 @@ nsfe2|Ode to Joy test.nsfe|--chain
 sid1|Ode to Joy test.sid|
 sid2|Ode to Joy irq test.sid|--chain
 sid3|Ode to Joy test.sid|--parts 4 --start 4 --end 20 --song 1
+sidset1|Ode to Joy test.sid|--sounds classic
+sidset2|Ode band GM test|--sounds sid --parts 4
+sidset3|Four long lines test|--sounds sid --chain
+sidset4|Lines and chords long test|--sounds sid
+sidset5|Ode to Joy irq test.sid|--sound 6 --parts 4

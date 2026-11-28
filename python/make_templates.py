@@ -14,9 +14,10 @@ def blob(pf):
     rest = pf.format_patch(pf.patch, mv)
     return bytes(buf[:len(buf) - len(rest)])
 
+SSET = 'classic'                                  # sound set the melody / chain templates are built for
 def build(n, note, trig, sound=0, div=1):
     bars = [[(note, trig)] * 16 for _ in range(n)]
-    pf, _ = M.part_patch('t', bars, sound, f'{TMP}/t.pch2', loop=True, div=div)
+    pf, _ = M.part_patch('t', bars, sound, f'{TMP}/t.pch2', loop=True, div=div, sset=SSET)
     return pf, blob(pf)
 
 def field_starts(a, b):
@@ -48,8 +49,9 @@ def setbit_field(buf, pos, nbits, val):
         if (val >> (nbits - 1 - k)) & 1: buf[byte] |= mask
         else: buf[byte] &= ~mask & 0xff
 
-def main():
-    nv, nf = M.capacity(); out = dict(capacity=[nv, nf], sounds=[s[0] for s in M.SOUNDS], templates={})
+def melody_templates():
+    """Melody slot templates (1..capacity bars) for the current sound set. -> (templates, last built patch)."""
+    nv, nf = M.capacity(SSET); res = {}
     for n in range(1, nv + nf + 1):
         pa, A = build(n, 0, 0); pb, B = build(n, 127, 1); _, S = build(n, 0, 0, sound=7)
         assert len(A) == len(B) == len(S)
@@ -80,8 +82,50 @@ def main():
                     assert getattr(m.params, f'Seq1Step{i + 1}').variations[v] == nt
                     assert getattr(m.params, f'Seq2Step{i + 1}').variations[v] == tr
         _, Dv = build(n, 0, 0, div=128); div_pos = field_starts(A, Dv)
-        out['templates'][n] = dict(blob=base64.b64encode(A).decode(), runs=bar_runs, var=varpos, div=div_pos)
-        print('template', n, len(A), 'bytes ok')
+        res[n] = dict(blob=base64.b64encode(A).decode(), runs=bar_runs, var=varpos, div=div_pos)
+        print(SSET, 'template', n, len(A), 'bytes ok')
+    return res, pa
+
+def chain_templates():
+    """Chain slot templates (roles A-D) for the current sound set."""
+    import chainslots as CS
+    cap = CS.chain_capacity(sset=SSET); res = {}
+    for role in CS.ROLES:
+        mk = lambda note, trig, sound=0, div=1: CS.chain_slot(role, [[(note, trig)] * 16 for _ in range(cap)], sound, f'{TMP}/ch.pch2', div, SSET)
+        pc, sy = mk(0, 0); A = blob(pc); B = blob(mk(127, 1)[0]); S = blob(mk(0, 0, 7)[0])
+        runs = note_runs(A, B); assert len(runs) == 9 * cap
+        dv = [i for i, (p, q) in enumerate(zip(bits(A), bits(S))) if p != q]; varpos = dv[-1] - 7
+        seqs = sorted([m for m in pc.patch.voice.modules if m.type.shortnm == 'SeqNote'], key=lambda m: m.index)
+        br = [None] * cap
+        for j, m in enumerate(seqs): br[int(m.name.split()[1]) - 1] = runs[9 * j: 9 * j + 9]
+        buf = bytearray(A); want = [[(random.randint(0, 127), random.randint(0, 1)) for _ in range(16)] for _ in range(cap)]
+        for b in range(cap):
+            for base in br[b]:
+                for i, (nt, tr) in enumerate(want[b]): setbit_field(buf, base + 7 * i, 7, nt); setbit_field(buf, base + 112 + 7 * i, 7, tr)
+        setbit_field(buf, varpos, 8, 4)
+        chk = Pch2File(); chk.parse_patch(chk.patch, memoryview(bytes(buf))); assert chk.patch.description.variation == 4
+        for m in chk.patch.voice.modules:
+            if m.type.shortnm == 'SeqNote':
+                b = int(m.name.split()[1]) - 1
+                for i, (nt, tr) in enumerate(want[b]):
+                    assert getattr(m.params, f'Seq1Step{i + 1}').variations[0] == nt and getattr(m.params, f'Seq2Step{i + 1}').variations[8] == tr
+        fl, am = find(pc, sy['flt'].name), find(pc, sy['amp'].name)
+        res[role] = dict(blob=base64.b64encode(A).decode(), runs=br, var=varpos, div=field_starts(A, blob(mk(0, 0, 0, 128)[0])),
+                         knobs=dict(cutoff=[fl.area.index, fl.index, fl.params.Freq.index], release=[am.area.index, am.index, am.params.Release.index],
+                                    attack=[am.area.index, am.index, am.params.Attack.index]))
+        print(SSET, 'chain', role, len(A), 'bytes ok')
+    return res, cap
+
+def main():
+    global SSET
+    out = {}
+    SSET = 'classic'; out['templates'], pa = melody_templates(); out['capacity'] = list(M.capacity('classic')); out['sounds'] = M.set_names('classic')
+    SSET = 'sid'; out['templates_sid'], ps = melody_templates(); out['capacity_sid'] = list(M.capacity('sid')); out['sounds_sid'] = M.set_names('sid')
+    import sidvoice
+    fs, as_ = find(ps, 'SID FILTER'), find(ps, 'ENVELOPE 1'); rf = lambda p: [p.module.area.index, p.module.index, p.index]
+    out['knobs_sid'] = dict(cutoff=rf(fs.params.Freq), release=rf(as_.params.Release), attack=rf(as_.params.Attack))
+    out['sid_from_classic'] = sidvoice.SID_FROM_CLASSIC
+    SSET = 'classic'
     # ---------------- chord slots
     out['chord'] = {}; out['chord_sounds'] = [x[0] for x in C.CHORD_SOUNDS]; out['chord_capacity'] = {}
     cref = {}
@@ -129,33 +173,10 @@ def main():
             out['chord'][K][n] = dict(blob=base64.b64encode(A).decode(), runs=vr, var=varpos, div=div_pos, hl=hl_pos)
         print('chord', K, cap, 'ok')
     out['chord_knobs'] = cref
-    # ---------------- chain slots (one track across A -> B -> C -> D)
-    import chainslots as CS
-    cap = CS.chain_capacity(); out['chain_capacity'] = cap; out['chain'] = {}
-    for role in CS.ROLES:
-        mk = lambda note, trig, sound=0, div=1: CS.chain_slot(role, [[(note, trig)] * 16 for _ in range(cap)], sound, f'{TMP}/ch.pch2', div)[0]
-        pc = mk(0, 0); A = blob(pc); B = blob(mk(127, 1)); S = blob(mk(0, 0, 7))
-        runs = note_runs(A, B); assert len(runs) == 9 * cap
-        dv = [i for i, (p, q) in enumerate(zip(bits(A), bits(S))) if p != q]; varpos = dv[-1] - 7
-        seqs = sorted([m for m in pc.patch.voice.modules if m.type.shortnm == 'SeqNote'], key=lambda m: m.index)
-        br = [None] * cap
-        for j, m in enumerate(seqs): br[int(m.name.split()[1]) - 1] = runs[9 * j: 9 * j + 9]
-        buf = bytearray(A); want = [[(random.randint(0, 127), random.randint(0, 1)) for _ in range(16)] for _ in range(cap)]
-        for b in range(cap):
-            for base in br[b]:
-                for i, (nt, tr) in enumerate(want[b]): setbit_field(buf, base + 7 * i, 7, nt); setbit_field(buf, base + 112 + 7 * i, 7, tr)
-        setbit_field(buf, varpos, 8, 4)
-        chk = Pch2File(); chk.parse_patch(chk.patch, memoryview(bytes(buf))); assert chk.patch.description.variation == 4
-        for m in chk.patch.voice.modules:
-            if m.type.shortnm == 'SeqNote':
-                b = int(m.name.split()[1]) - 1
-                for i, (nt, tr) in enumerate(want[b]):
-                    assert getattr(m.params, f'Seq1Step{i + 1}').variations[0] == nt and getattr(m.params, f'Seq2Step{i + 1}').variations[8] == tr
-        fl, am = find(pc, 'Filter'), find(pc, 'Amp Env')
-        out['chain'][role] = dict(blob=base64.b64encode(A).decode(), runs=br, var=varpos, div=field_starts(A, blob(mk(0, 0, 0, 128))),
-                                  knobs=dict(cutoff=[fl.area.index, fl.index, fl.params.Freq.index], release=[am.area.index, am.index, am.params.Release.index],
-                                             attack=[am.area.index, am.index, am.params.Attack.index]))
-        print('chain', role, len(A), 'bytes ok')
+    # ---------------- chain slots (one track across A -> B -> C -> D), per sound set
+    SSET = 'classic'; out['chain'], out['chain_capacity'] = chain_templates()
+    SSET = 'sid'; out['chain_sid'], out['chain_capacity_sid'] = chain_templates()
+    SSET = 'classic'
     fl, am = find(pa, 'Filter'), find(pa, 'Amp Env')
     ref = lambda p: [p.module.area.index, p.module.index, p.index]
     D = M.control_patch(f'{TMP}/c.pch2'); F = free_patch(f'{TMP}/f.pch2')

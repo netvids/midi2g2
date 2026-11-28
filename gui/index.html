@@ -212,6 +212,14 @@ canvas.roll{display:block;width:100%;height:34px;margin-top:5px;border-radius:2p
           <small id="modeHelp">Slot D plays nothing itself: it transposes everything from the keyboard and adds reverb.</small>
         </div>
         <div class="field">
+          <label for="sset">Sound set</label>
+          <select id="sset">
+            <option value="classic">Classic</option>
+            <option value="sid">SID (C64)</option>
+          </select>
+          <small>SID: a C64-style voice (triangle, saw, pulse with PWM, mixed, noise) through a 6581-style filter. SID files start on it. Chord slots keep the classic chord sounds.</small>
+        </div>
+        <div class="field">
           <label for="grid">Step grid</label>
           <select id="grid">
             <option value="">Automatic</option>

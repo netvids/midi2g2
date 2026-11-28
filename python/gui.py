@@ -15,7 +15,8 @@ import midi2g2 as M
 from gm import GM_NAMES
 
 _T = json.load(open(os.path.join(HERE, 'templates.json'), encoding='utf-8'))
-META = dict(sounds=_T['sounds'], chord_sounds=_T['chord_sounds'], chain_capacity=_T['chain_capacity'], gm=GM_NAMES)
+META = dict(sounds=_T['sounds'], sounds_sid=_T['sounds_sid'], sid_from_classic=_T['sid_from_classic'], chord_sounds=_T['chord_sounds'],
+            chain_capacity=_T['chain_capacity'], gm=GM_NAMES)
 LOCK = threading.Lock()                       # g2ools builds patches in module-level state: one conversion at a time
 SONGS = {}                                    # token -> dict(S, path, warnings); the last few files read
 TMP = tempfile.mkdtemp(prefix='midi2g2-gui-')
@@ -60,7 +61,8 @@ def make_plan(req):
     o = req.get('opts') or {}
     sec = o.get('range')
     P = M.plan(song['S'], pick=o.get('pick') or None, parts=o.get('parts') or 3, grid=o.get('grid') or None,
-               sounds=o.get('sound'), chain=bool(o.get('chain')), section=tuple(sec) if sec else None, bpm=o.get('bpm') or None)
+               sounds=o.get('sound'), chain=bool(o.get('chain')), section=tuple(sec) if sec else None, bpm=o.get('bpm') or None,
+               sset=o.get('sset') or None)
     return song, P
 
 def convert(req):

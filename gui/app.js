@@ -3,6 +3,7 @@
 const T = JSON.parse(document.getElementById('tpl').textContent);
 const $ = id => document.getElementById(id);
 const SLOT = ['A','B','C','D'], SLOTVAR = ['--red','--yellow','--blue','--green'];
+let soundSet = 'classic';
 let A = null, fileBytes = null, fileName = '', chainMode = false, parts = 3, assign = new Map(), soundByLine = new Map(), last = null, downloads;
 let playing = null;                                   // 'file' | 'sel' | 'slots' | 'row:<id>'
 let range = null, playBeat = null;                    // section [from, to) in beats (null = whole song); playhead position in beats
@@ -117,6 +118,9 @@ document.querySelectorAll('#mode button').forEach(b => b.addEventListener('click
   if (A) { compact(); render(); }
 }));
 $('grid').addEventListener('change', update);
+$('sset').addEventListener('change', () => {                // a different set: sound numbers mean other sounds, so start fresh
+  soundSet = $('sset').value; soundByLine = new Map(); if (A) render();
+});
 $('bends').addEventListener('change', async () => {      // re-read the file; keep slot and sound choices by line name
   if (!fileBytes) return;
   const keepSlot = new Map([...assign].map(([id, s]) => [A.lines[id].name, s]));
@@ -143,6 +147,7 @@ async function openSong(song) {
   if (chainMode) { const best = A.lines.filter(l => l.kind === 'line').sort((x, y) => y.notes.length - x.notes.length)[0]; if (best) assign.set(best.id, 0); }
   else M2G.defaultPick(A.lines, parts).forEach((l, i) => assign.set(l.id, i));
   $('bpm').value = Math.round(A.bpm * 10) / 10;
+  soundSet = A.nsf && A.nsf.chip === 'sid' ? 'sid' : 'classic'; $('sset').value = soundSet;
   const n = A.nsf;
   $('fname').textContent = A.fileName + (n && n.title ? ` (${n.title})` : '');
   $('songField').classList.toggle('hidden', !n); $('bendField').classList.toggle('hidden', !!n);
@@ -176,8 +181,8 @@ function compact() {
 function chosenIds() { return [...assign].sort((a, b) => a[1] - b[1]).map(([id]) => id); }
 function defaultSound(id) {
   const ids = chosenIds(), i = ids.indexOf(id), l = A.lines[id];
-  if (chainMode) return l.program == null ? (l.avg < 55 ? 7 : 0) : M2G.defaultSound(l, 0, 1);
-  return M2G.defaultSound(l, i, ids.length);
+  const r = chainMode ? ((l.program == null && l.sound == null) ? (l.avg < 55 ? 7 : 0) : M2G.defaultSound(l, 0, 1)) : M2G.defaultSound(l, i, ids.length);
+  return soundSet === 'sid' && l.kind !== 'chords' ? T.sid_from_classic[r] : r;     // same choice, in the SID set
 }
 function soundOf(id) { return soundByLine.has(id) ? soundByLine.get(id) : defaultSound(id); }
 
@@ -195,7 +200,7 @@ function render() {
   const nChords = A.lines.filter(l => l.kind === 'chords').length;
   $('linesHelp').textContent = `${A.lines.length - nChords} mono line${A.lines.length - nChords === 1 ? '' : 's'}` + (nChords ? ` and ${nChords} chord track${nChords > 1 ? 's' : ''}` : '') + ` found. ` + (chainMode ? 'Pick the one line to play across slots A to D.' : `Give up to ${parts} of them a slot.`) + (nChords ? ' A chord track plays its chords in one slot; its split lines are there too if you’d rather use single notes.' : '');
   const mk = list => list.map((s, i) => `<option value="${i}">${i + 1} ${s}</option>`).join('');
-  const opts = mk(T.sounds), chordOpts = mk(T.chord_sounds);
+  const opts = mk(soundSet === 'sid' ? T.sounds_sid : T.sounds), chordOpts = mk(T.chord_sounds);
   for (const l of A.lines) {
     const s = assign.get(l.id), on = s !== undefined;
     const row = document.createElement('div'); row.className = 'line' + (on ? ' on' : '');
@@ -250,7 +255,7 @@ function drawRoll(cv, l, tEnd, lo, hi, colVar) {
 
 function options() {
   const ids = chosenIds();
-  return { parts, chain: chainMode, pick: ids, grid: +$('grid').value || null, sound: ids.map(soundOf), bpm: parseFloat($('bpm').value) || null, range };
+  return { parts, chain: chainMode, sset: soundSet, pick: ids, grid: +$('grid').value || null, sound: ids.map(soundOf), bpm: parseFloat($('bpm').value) || null, range };
 }
 let convSeq = 0;                                      // only the answer to the latest change is shown
 function update() {

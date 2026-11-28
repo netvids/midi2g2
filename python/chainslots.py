@@ -17,7 +17,7 @@ DELAY = {'A': 0, 'B': 45, 'C': 54, 'D': 60}            # Delay module Time (Sub 
 LINK_IN = {'B': (2, 'OutL'), 'C': (2, 'OutR'), 'D': (3, 'OutL')}        # 2-In Source (2 = Bus 1/2, 3 = Bus 3/4), side
 LINK_OUT = {'A': (4, 'InL'), 'B': (4, 'InR'), 'C': (5, 'InL'), 'D': (5, 'InR')}  # 2-Out Destination (4 = Bus 1/2, 5 = Bus 3/4)
 
-def chain_slot(role, bars, sound, path, div=6):
+def chain_slot(role, bars, sound, path, div=6, sset='classic'):
     pch2, P = new_patch(voices=1, mode='mono'); V = P.voice
     c = Stack(V, 0); c.label(f'CHAIN {role}')
     clk, st, step = M.clock(c, V, 'Clock', div)
@@ -28,7 +28,7 @@ def chain_slot(role, bars, sound, path, div=6):
     ff = c.add('FlipFlop', 'Playing', color=MC.yellow1); ff.modes[0].value = 1                       # SR type
     g3 = c.add('Gate', 'Gate Logic C', color=MC.yellow1); g3.modes[0].value = 0; g3.modes[1].value = 2   # AND / OR
     ep = c.add('Pulse', 'End Pulse', color=MC.yellow1); setp(ep.params.Time, 10); setp(ep.params.Range, 0)
-    sy = M.synth(V, sound, buses=False)
+    sy = M.make_synth(V, P.fx, sound, sset, buses=False)
     con(V, step, dly.inputs.In, YEL)
     con(V, out(clk, 'ClkActive'), sy['g1'].inputs.In1_2, YEL)
     start_me = st.outputs.Out if role == 'A' else getattr(lin.outputs, LINK_IN[role][1])
@@ -57,25 +57,20 @@ def chain_slot(role, bars, sound, path, div=6):
     if role != 'A': con(V, st.outputs.Out, g3.inputs.In2_2, YEL)
     con(V, g3.outputs.Out2, ff.inputs.Rst, YEL)
     con(V, sy['g2'].outputs.Out1, g3.inputs.In1_1, YEL); con(V, ff.outputs.Q, g3.inputs.In1_2, YEL)
-    con(V, g3.outputs.Out1, sy['amp'].inputs.Gate, YEL); con(V, g3.outputs.Out1, sy['fe'].inputs.Gate, YEL)
+    for t in sy['gate_targets']: con(V, g3.outputs.Out1, t, YEL)
     P.description.variation = sound
-    knobs(P, 'A1', [sy['flt'].params.Freq, sy['flt'].params.Res, sy['flt'].params.PitchMod, sy['amp'].params.Attack,
-                    sy['amp'].params.Decay, sy['amp'].params.Sustain, sy['amp'].params.Release, P.settings.patchvol])
-    knobs(P, 'A2', [sy['fe'].params.Attack, sy['fe'].params.Decay, sy['fe'].params.Sustain, sy['fe'].params.Release,
-                    sy['mx'].params.Lev1, sy['mx'].params.Lev2, None, None])
-    cc(P, 74, sy['flt'].params.Freq); cc(P, 71, sy['flt'].params.Res); cc(P, 73, sy['amp'].params.Attack); cc(P, 72, sy['amp'].params.Release)
+    M.slot_knobs(P, sy, sset)
     setp(P.settings.patchvol, 96)
     set_text(P, f'midi2g2 chain slot {role}: part {ROLES.index(role) + 1} of one long track ({len(bars)} x 16 steps). '
                 'Starts when the previous slot ends (bus pulse), plays once. Variations = sounds: '
-                + ', '.join(f'{i + 1} {M.SOUNDS[i][0]}' for i in range(8)) + '. A1: cutoff, res, filter env, amp A D S R, volume.')
+                + ', '.join(f'{i + 1} {n}' for i, n in enumerate(M.set_names(sset))) + '. A1: cutoff, res, filter env, amp A D S R, volume.')
     return save(pch2, path), sy
 
-_CAP = None
-def chain_capacity(budget=115):
-    global _CAP
-    if _CAP is None:
+_CAP = {}
+def chain_capacity(budget=115, sset='classic'):
+    if sset not in _CAP:
         _, P = new_patch(voices=1, mode='mono'); V = P.voice; c = Stack(V, 0)
         M.clock(c, V, 'C'); c.add('Delay', 'D'); c.add('2-In', 'I'); c.add('2-Out', 'O'); c.add('FlipFlop', 'F'); c.add('Gate', 'G'); c.add('Pulse', 'P')
-        M.synth(V, 0, buses=False)
-        _CAP = (budget - sum(len(m.outputs) for m in V.modules)) // 3
-    return _CAP
+        M.make_synth(V, P.fx, 0, sset, buses=False)
+        _CAP[sset] = (budget - sum(len(m.outputs) for m in V.modules)) // 3
+    return _CAP[sset]

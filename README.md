@@ -101,7 +101,7 @@ Keep the terminal window open while you use the page; press **Ctrl+C** in it whe
 1. Drop a `.mid`, `.nsf`, `.nsfe` or `.sid` file onto the big display, or click it to choose one.
    Want something to try? Use the files in `examples/`.
 2. Choose which lines go to slots A–D and the mode (3 parts + control slot, 4 parts, or one line chained A→B→C→D).
-   Adjust the grid, tempo or section if you like.
+   Adjust the sound set (Classic or SID), grid, tempo or section if you like.
 3. Press play to hear a preview, and change the choices until it sounds right.
 4. Press **Save G2 files**. You get a zip with the `.prf2` performance, one `.pch2` patch per slot and a
    `CONVERSION.txt` report.
@@ -143,6 +143,7 @@ Long pieces are split into several numbered performances.
 | `--chain` | play ONE line across slots A→B→C→D, for longer pieces |
 | `--grid 4` | steps per beat: 2, 3, 4 (16ths), 6, 8 or 12. Default: chosen automatically |
 | `--sound 5` | starting sound 1–8 for every slot |
+| `--sounds sid` | sound set for melody and chained slots: `classic` or `sid` (C64-style). Default: `sid` for SID files, `classic` otherwise |
 | `--bends follow` | pitch bend: `main` (default), `follow` in semitone steps, or `off` |
 | `--start 32 --end 96` | convert only a section, in beats (quarter notes) from the start |
 | `--bpm 100` | override the file's tempo |
@@ -156,6 +157,7 @@ Examples:
 python python/midi2g2.py song.mid --pick 3,0,5 --parts 4 --grid 4 --start 32 --end 96
 python python/midi2g2.py tune.nsf --song 2
 python python/midi2g2.py tune.sid --chain
+python python/midi2g2.py song.mid --sounds sid       # C64-style voices for a MIDI file
 ```
 
 Run `python python/midi2g2.py --help` for the full list.
@@ -192,10 +194,15 @@ Run `python python/midi2g2.py --help` for the full list.
 - **On the G2:** each slot is a mono patch with chained 16-step SeqNote sequencers and its synth in the voice area.
   The step clock is the master clock's 1/96 output divided, so the G2 runs at the piece's real tempo.
   Modes: 3 parts + transpose/reverb slot, 4 parts, or one track chained through slots A→B→C→D.
+- **Two sound sets** for melody and chained slots (8 variations each): **Classic** (soft keys, organ, chip square/pulse,
+  warm saw, pluck, strings, bass) and **SID** (a C64-style oscillator with triangle, saw, pulse with PWM, mixed and
+  noise waveforms, through a 6581-style low/band/high-pass filter in the FX area). SID files start on the SID set,
+  everything else on Classic; either can be chosen. Chord slots use their own chord sounds.
 
 ## Limits
 
-- About 31 bars of 16 steps per melody slot (29 per chained slot); longer pieces split into numbered performances.
+- About 31 bars of 16 steps per melody slot with the Classic set, 27 with the SID set (29 / 25 per chained slot);
+  longer pieces split into numbered performances.
 - Performance files are kept under 64 KB (the G2 editor refuses bigger ones).
 - Note pitches never travel between areas or slots; only short start pulses do.
 - Drums (MIDI channel 10, NSF noise/DMC channels) are skipped; extra NSF sound chips other than VRC6/VRC7 are not read.
@@ -204,7 +211,7 @@ Run `python python/midi2g2.py --help` for the full list.
 
 | Path | What |
 |---|---|
-| `python/` | the converter (`midi2g2.py`), readers (`nsf.py`, `sid.py`), chord and chain slots, `g2lib.py` helpers, `verify.py` |
+| `python/` | the converter (`midi2g2.py`), readers (`nsf.py`, `sid.py`), chord and chain slots, the SID sound set (`sidvoice.py` + `sid_voice.json`), `g2lib.py` helpers, `verify.py` |
 | `python/gui.py` | the browser page's server: `python python/gui.py` serves `gui/` and converts with `midi2g2.py` |
 | `gui/` | the browser page (`index.html`, `app.js`, the preview player `player.js`, and `api.js`, which asks `gui.py` to read and convert) |
 | `python/templates.json` | pre-built, verified patch templates with their sizes (`make_templates.py` regenerates them) |

@@ -205,6 +205,33 @@ def chain(A, col0, steps_bars, clk_out, start_out, first_rst, first_index):
         seqs.append(s)
     return seqs
 
+SOUND_SETS = ('classic', 'sid')
+def set_names(sset):
+    """Names of the 8 variation sounds of a melody/chain slot in a sound set."""
+    if sset == 'sid':
+        import sidvoice
+        return list(sidvoice.SID_SOUNDS)
+    return [s[0] for s in SOUNDS]
+
+def make_synth(V, FX, sound, sset='classic', buses=True):
+    """The slot voice for a sound set. Both return note-logic keys (cmp, th, g1, g2), flt / amp for the global knobs,
+    and gate_targets (inputs the final gate goes to; connected here unless buses=False, where the caller gates)."""
+    if sset == 'sid':
+        import sidvoice
+        return sidvoice.sid_synth(V, FX, sound, buses)
+    sy = synth(V, sound, buses=buses); sy['gate_targets'] = [sy['amp'].inputs.Gate, sy['fe'].inputs.Gate]
+    return sy
+
+def slot_knobs(P, sy, sset):
+    if sset == 'sid':
+        import sidvoice
+        return sidvoice.sid_knobs(P, sy)
+    knobs(P, 'A1', [sy['flt'].params.Freq, sy['flt'].params.Res, sy['flt'].params.PitchMod, sy['amp'].params.Attack,
+                    sy['amp'].params.Decay, sy['amp'].params.Sustain, sy['amp'].params.Release, P.settings.patchvol])
+    knobs(P, 'A2', [sy['fe'].params.Attack, sy['fe'].params.Decay, sy['fe'].params.Sustain, sy['fe'].params.Release,
+                    sy['mx'].params.Lev1, sy['mx'].params.Lev2, None, None])
+    cc(P, 74, sy['flt'].params.Freq); cc(P, 71, sy['flt'].params.Res); cc(P, 73, sy['amp'].params.Attack); cc(P, 72, sy['amp'].params.Release)
+
 def clock(st, A, name, div=6):
     """Master clock -> step clock. The ClkGen 1/96 output (24 pulses per beat) is divided by `div`, so one pulse =
     one grid step at the REAL tempo (16ths: /6, 16th triplets: /4, 8ths: /12 ...). The divider restarts with the clock.
@@ -228,16 +255,15 @@ def clock_plan(bpm, spb):
     g = int(round(min(G2_BPM[1], max(G2_BPM[0], bpm))))
     return g, 24 // spb, f'Tempo {bpm:.0f} BPM cannot be matched: the G2 clock is set to {g} BPM, so the piece plays at a different speed.'
 
-_CAP = None
-def capacity():
+_CAP = {}
+def capacity(sset='classic'):
     """(SeqNotes per melody slot, 0): (measured voice-area output budget - clock and synth outputs) / 3 per SeqNote."""
-    global _CAP
-    if _CAP is None:
+    if sset not in _CAP:
         _, P = new_patch(voices=1, mode='mono')
-        clock(Stack(P.voice, 0), P.voice, 'C'); synth(P.voice, 0)
+        clock(Stack(P.voice, 0), P.voice, 'C'); make_synth(P.voice, P.fx, 0, sset)
         fixed = sum(len(m.outputs) for m in P.voice.modules)
-        _CAP = ((VOICE_BUDGET - fixed) // 3, 0)
-    return _CAP
+        _CAP[sset] = ((VOICE_BUDGET - fixed) // 3, 0)
+    return _CAP[sset]
 
 def synth(FX, sound, split=False, buses=True):
     """The melody voice, built in the SAME area as its sequencers (the voice area). The note value never leaves the
@@ -286,12 +312,12 @@ def synth(FX, sound, split=False, buses=True):
     if snd: con(FX, amp.outputs.Out, snd.inputs.InL, RED)
     return dict(o=o, cmp=cmp_, th=th, g1=g1, g2=g2, snd=snd, flt=flt, amp=amp, fe=fe, mx=mx)
 
-def part_patch(title, bars, sound, path, loop=True, div=6):
+def part_patch(title, bars, sound, path, loop=True, div=6, sset='classic'):
     """Melody slot: clock, synth and up to capacity() chained SeqNotes, all in the voice area (FX area empty)."""
     pch2, P = new_patch(voices=1, mode='mono'); V = P.voice
     c = Stack(V, 0); c.label('CLOCK')
     clk, st, step = clock(c, V, 'Clock', div)
-    sy = synth(V, sound)
+    sy = make_synth(V, P.fx, sound, sset)
     con(V, out(clk, 'ClkActive'), sy['g1'].inputs.In1_2, YEL)
     vs = chain(V, 3, bars, step, st.outputs.Out, st.outputs.Out, 0)
     con(V, vs[-1].outputs.Note, sy['cmp'].inputs.In, BLUE); con(V, vs[-1].outputs.Note, sy['th'].inputs.In, BLUE)
@@ -299,15 +325,12 @@ def part_patch(title, bars, sound, path, loop=True, div=6):
     if loop: con(V, vs[-1].outputs.Link, vs[0].inputs.Loop, YEL)
     vb, fb = bars, []
     P.description.variation = sound
-    knobs(P, 'A1', [sy['flt'].params.Freq, sy['flt'].params.Res, sy['flt'].params.PitchMod, sy['amp'].params.Attack,
-                    sy['amp'].params.Decay, sy['amp'].params.Sustain, sy['amp'].params.Release, P.settings.patchvol])
-    knobs(P, 'A2', [sy['fe'].params.Attack, sy['fe'].params.Decay, sy['fe'].params.Sustain, sy['fe'].params.Release,
-                    sy['mx'].params.Lev1, sy['mx'].params.Lev2, None, None])
-    cc(P, 74, sy['flt'].params.Freq); cc(P, 71, sy['flt'].params.Res); cc(P, 73, sy['amp'].params.Attack); cc(P, 72, sy['amp'].params.Release)
+    slot_knobs(P, sy, sset)
     setp(P.settings.patchvol, 96)
     set_text(P, f'midi2g2 melody slot: {len(vb)} x 16 steps, sequencers and synth in the voice area, '
-                'follows the master clock (1/96 divided to one pulse per step), restarts on start. Variations = sounds: ' + ', '.join(f'{i + 1} {SOUNDS[i][0]}' for i in range(8)) +
-                '. A1: cutoff, res, filter env, amp A D S R, volume. A2: filter env ADSR, osc 1/2 levels.')
+                'follows the master clock (1/96 divided to one pulse per step), restarts on start. Variations = sounds: ' + ', '.join(f'{i + 1} {n}' for i, n in enumerate(set_names(sset))) +
+                ('. A1: cutoff, res, filter env depth, amp A D S R, volume. A2: filter env ADSR, waveform, PW sweep rate / phase, level.' if sset == 'sid'
+                 else '. A1: cutoff, res, filter env, amp A D S R, volume. A2: filter env ADSR, osc 1/2 levels.'))
     return save(pch2, path), sy
 
 def control_patch(path):
@@ -347,7 +370,7 @@ def _tpl():
     if _TPL is None:
         import json; _TPL = json.load(open(os.path.join(HERE, 'templates.json')))
     return _TPL
-def perf_size(parts, b0, b1, short, control):
+def perf_size(parts, b0, b1, short, control, sset='classic'):
     """Exact .prf2 size for bars b0..b1, from the patch sizes in templates.json (same numbers the web page uses)."""
     T = _tpl(); blobs, names = [], []
     for si, (kind, k, st) in enumerate(parts):
@@ -355,7 +378,7 @@ def perf_size(parts, b0, b1, short, control):
             nseq = math.ceil((b1 - b0) * 16 // k / 16)
             blobs.append(_blob_len(T['chord'][str(len(st))][str(nseq)]['blob']))
         else:
-            blobs.append(_blob_len(T['templates'][str(b1 - b0)]['blob']))
+            blobs.append(_blob_len(T['templates' if sset == 'classic' else 'templates_sid'][str(b1 - b0)]['blob']))
         names.append(f'{short} {"ABCD"[si]}')
     nknobs = 3 * len(parts)
     if control: blobs.append(_blob_len(T['control'])); names.append(f'{short[:9]} Ctrl'); nknobs += 3
@@ -364,13 +387,13 @@ def perf_size(parts, b0, b1, short, control):
     knob = (16 + 120 + 23 * nknobs + 7) // 8
     hdr = len('Version=Nord Modular G2 File Format 1\r\nType=Performance\r\nVersion=23\r\nInfo=BUILD 320\r\n\0')
     return hdr + 2 + 3 + desc + sum(blobs) + 3 + knob + 2
-def perf_ranges(parts, nbars, per_perf, short, control, align=1):
+def perf_ranges(parts, nbars, per_perf, short, control, align=1, sset='classic'):
     """Bar ranges per performance: at most per_perf bars, file under the size limit, and every boundary on a multiple
     of `align` bars so chord slots start on a whole chord step."""
     out, b0 = [], 0; step = max(align, per_perf // align * align)
     while b0 < nbars:
         b1 = min(nbars, b0 + step)
-        while b1 - align > b0 and perf_size(parts, b0, b1, short, control) > PRF2_LIMIT: b1 = (b1 - 1) // align * align if b1 % align else b1 - align
+        while b1 - align > b0 and perf_size(parts, b0, b1, short, control, sset) > PRF2_LIMIT: b1 = (b1 - 1) // align * align if b1 % align else b1 - align
         out.append((b0, b1)); b0 = b1
     return out
 
@@ -396,21 +419,28 @@ def load_song(path, bends='main', song=None):
         ps = [x[2] for x in l['notes']]; l['id'] = i; l['avg'] = sum(ps) / len(ps)
     return dict(name=name, short=name[:10].strip(), lines=lines, bpm=bpm, info=info, kind=kind, source=os.path.basename(path))
 
+def set_sound(classic, sset):
+    """A default (Classic) sound number -> the matching sound of the set."""
+    if sset == 'sid': import sidvoice; return sidvoice.SID_FROM_CLASSIC[classic]
+    return classic
+
 def chain_default_sound(line):
     return (7 if line['avg'] < 55 else 0) if (line.get('program') is None and line.get('sound') is None) else default_sound(line, 0, 1)
 
-def plan(S, pick=None, parts=3, grid=None, sound=None, sounds=None, chain=False, section=None, bpm=None, loop=True):
+def plan(S, pick=None, parts=3, grid=None, sound=None, sounds=None, chain=False, section=None, bpm=None, loop=True, sset=None):
     """Everything about the conversion except building the patches (fast). pick: line ids in slot order (None = auto);
-    sound: 1-8 for every slot; sounds: 0-7 per slot (None entries = default); section: (start, end) beats.
+    sound: 1-8 for every slot; sounds: 0-7 per slot (None entries = default); section: (start, end) beats;
+    sset: sound set for melody/chain slots (None = 'sid' for SID files, else 'classic').
     -> dict for write(), with the facts shown to the user (summary, report, note, preview ...)."""
     lines, bpm = S['lines'], bpm or S['bpm']
+    sset = sset or ('sid' if S['kind'] == 'SID' else 'classic')
     def role(i, default):
         if sounds and i < len(sounds) and sounds[i] is not None: return sounds[i]
         return sound - 1 if sound else default()
     if chain:
         cand = [lines[i] for i in pick][:1] if pick else sorted([l for l in lines if l['kind'] == 'line'], key=lambda l: -len(l['notes']))[:1]
         if not cand or cand[0]['kind'] != 'line': raise ValueError('Chaining needs a single-note line, not a chord item.')
-        return plan_chain(S, cand[0], grid, section, bpm, lambda line: role(0, lambda: chain_default_sound(line)))
+        return plan_chain(S, cand[0], grid, section, bpm, lambda line: role(0, lambda: set_sound(chain_default_sound(line), sset)), sset)
     chosen = [lines[i] for i in pick] if pick else default_pick(lines, parts)
     if not chosen: raise ValueError('No notes found in this file (drum tracks on channel 10 are skipped).')
     dropped_lines = [l for l in lines if l['id'] not in {c['id'] for c in chosen} and not (l['in_chords'] and any(c['kind'] == 'chords' for c in chosen))]
@@ -418,7 +448,7 @@ def plan(S, pick=None, parts=3, grid=None, sound=None, sounds=None, chain=False,
     g2bpm, div, note = clock_plan(bpm, spb)
     if section: chosen = [clip(l, *section) for l in chosen]
     end = (section[1] - section[0]) if section else max(x[1] for l in chosen for x in l['notes'])
-    nv, nf = capacity(); per_perf = nv + nf
+    nv, nf = capacity(sset); per_perf = nv + nf
     cinfo = {}
     for l in chosen:
         if l['kind'] == 'chords':
@@ -436,22 +466,23 @@ def plan(S, pick=None, parts=3, grid=None, sound=None, sounds=None, chain=False,
             report.append(f"{l['name']}: {len(l['notes'])} notes" + (f', {dr} merged by quantizing' if dr else ''))
     nbars = total // 16
     control = parts < 4 and len(steps) < 4
-    ranges = perf_ranges(steps, nbars, per_perf, S['short'], control, align)
+    ranges = perf_ranges(steps, nbars, per_perf, S['short'], control, align, sset)
     nperf = len(ranges)
-    roles = [role(i, lambda: default_sound(l, i, len(chosen))) for i, l in enumerate(chosen)]
+    roles = [role(i, lambda: default_sound(l, i, len(chosen)) if l['kind'] == 'chords' else set_sound(default_sound(l, i, len(chosen)), sset))
+             for i, l in enumerate(chosen)]
     secs = total / spb * 60 / bpm
     summary = [f"Source: {S['source']}", f'Tempo {bpm:.1f} BPM, grid {GRID_NAMES[spb]} -> G2 master clock {g2bpm} BPM (step clock = 1/96 divided by {div})',
                f'Length {nbars} x 16 steps, {int(secs // 60)}:{int(secs % 60):02d}; {nperf} performance(s) (' + ', '.join(str(b1 - b0) for b0, b1 in ranges) + ' x 16 steps; each file under 64 KB)',
-               'Slots: ' + '; '.join(f'{"ABCD"[i]} = {r} (starts on variation {roles[i] + 1} {(C.CHORD_SOUNDS if chosen[i]["kind"] == "chords" else SOUNDS)[roles[i]][0]})' for i, r in enumerate(report))]
+               'Slots: ' + '; '.join(f'{"ABCD"[i]} = {r} (starts on variation {roles[i] + 1} {(C.CHORD_SOUNDS[roles[i]][0] if chosen[i]["kind"] == "chords" else set_names(sset)[roles[i]])})' for i, r in enumerate(report))]
     if section: summary.insert(1, f'Section: beats {section[0]:g} to {section[1]:g}')
     if dropped_lines: summary.append('Not included: ' + ', '.join(f"{l['name']} ({len(l['notes'])} notes)" for l in dropped_lines))
     preview = dict(bpm=bpm, spb=spb, parts=[dict(kind='chords', k=k, rows=st, avg=l['avg']) if kind == 'chords' else dict(kind='line', steps=st, avg=l['avg'])
                                             for (kind, k, st), l in zip(steps, chosen)])
     return dict(chain=False, name=S['name'], short=S['short'], steps=steps, roles=roles, ranges=ranges, nperf=nperf, per_perf=per_perf,
                 nbars=nbars, spb=spb, g2bpm=g2bpm, div=div, note=note, secs=secs, report=report, summary=summary, control=control,
-                loop=loop, preview=preview)
+                loop=loop, sset=sset, preview=preview)
 
-def plan_chain(S, line, grid, section, bpm, pick_sound):
+def plan_chain(S, line, grid, section, bpm, pick_sound, sset='classic'):
     """One track over up to 4 slots per performance (see chainslots.py)."""
     import chainslots as CS
     src = line
@@ -459,7 +490,7 @@ def plan_chain(S, line, grid, section, bpm, pick_sound):
     spb = choose_grid([line], grid)
     g2bpm, div, note = clock_plan(bpm, spb)
     end = (section[1] - section[0]) if section else max(x[1] for x in line['notes']); total = int(math.ceil(end * spb / 16)) * 16
-    st, dr = to_steps(line, spb, total); nbars = total // 16; cap = CS.chain_capacity(); per_perf = 4 * cap
+    st, dr = to_steps(line, spb, total); nbars = total // 16; cap = CS.chain_capacity(sset=sset); per_perf = 4 * cap
     nperf = math.ceil(nbars / per_perf)
     sound = pick_sound(line)
     used = [math.ceil((min(nbars, (pi + 1) * per_perf) - pi * per_perf) / cap) for pi in range(nperf)]
@@ -468,11 +499,11 @@ def plan_chain(S, line, grid, section, bpm, pick_sound):
     summary = [f"Source: {S['source']}", f'Tempo {bpm:.1f} BPM, grid {GRID_NAMES[spb]} -> G2 master clock {g2bpm} BPM (step clock = 1/96 divided by {div})',
                f'Length {nbars} x 16 steps, {int(secs // 60)}:{int(secs % 60):02d}; {nperf} performance(s), one track chained over '
                + ', '.join(str(u) for u in used) + f' slot(s), up to {cap} x 16 steps per slot',
-               f"Track: {report[0]} (starts on variation {sound + 1} {SOUNDS[sound][0]})"]
+               f"Track: {report[0]} (starts on variation {sound + 1} {set_names(sset)[sound]})"]
     if section: summary.insert(1, f'Section: beats {section[0]:g} to {section[1]:g}')
     others = [l for l in S['lines'] if l is not src and l['kind'] == 'line']
     if others: summary.append('Not included: ' + ', '.join(f"{l['name']} ({len(l['notes'])} notes)" for l in others))
-    return dict(chain=True, name=S['name'], short=S['short'], st=st, cap=cap, sound=sound, used=used, roles=[sound], nperf=nperf,
+    return dict(chain=True, name=S['name'], short=S['short'], st=st, cap=cap, sound=sound, sset=sset, used=used, roles=[sound], nperf=nperf,
                 per_perf=per_perf, nbars=nbars, spb=spb, g2bpm=g2bpm, div=div, note=note, secs=secs, report=report, summary=summary,
                 preview=dict(bpm=bpm, spb=spb, parts=[dict(kind='line', steps=st, avg=line['avg'])]))
 
@@ -499,9 +530,9 @@ def _write_parts(P, outdir):
                 pf, sy = C.chord_patch(rb, k, P['roles'][si], ppath, last_len=last, loop=P['loop'], div=div)
             else:
                 bars = [st[16 * b:16 * b + 16] for b in range(b0, b1)]
-                pf, sy = part_patch('', bars, P['roles'][si], ppath, loop=P['loop'], div=div)
+                pf, sy = part_patch('', bars, P['roles'][si], ppath, loop=P['loop'], div=div, sset=P['sset'])
             slots.append(dict(name=f'{short} {"ABCD"[si]}', patch=pf, enabled=1, keyboard=0))
-            fl = find(pf, 'Filter'); am = find(pf, 'Amp Env')
+            fl = find(pf, sy['flt'].name); am = find(pf, sy['amp'].name)
             gk += [(si, si, fl.params.Freq), (4 + si, si, am.params.Release), (8 + si, si, am.params.Attack)]
         if P['control']:
             D = control_patch(f'{outdir}/{name}{tag} Control.pch2')
@@ -526,9 +557,9 @@ def _write_chain(P, outdir):
         for si in range(P['used'][pi]):
             c0 = b0 + si * cap; c1 = min(b1, c0 + cap)
             bars = [st[16 * b:16 * b + 16] for b in range(c0, c1)] + [rest] * (cap - (c1 - c0))
-            pf, sy = CS.chain_slot(CS.ROLES[si], bars, P['sound'], f'{outdir}/{name}{tag} {CS.ROLES[si]}.pch2', P['div'])
+            pf, sy = CS.chain_slot(CS.ROLES[si], bars, P['sound'], f'{outdir}/{name}{tag} {CS.ROLES[si]}.pch2', P['div'], P['sset'])
             slots.append(dict(name=f'{short} {CS.ROLES[si]}', patch=pf, enabled=1, keyboard=0))
-            fl, am = find(pf, 'Filter'), find(pf, 'Amp Env')
+            fl, am = find(pf, sy['flt'].name), find(pf, sy['amp'].name)
             gk += [(si, si, fl.params.Freq), (4 + si, si, am.params.Release), (8 + si, si, am.params.Attack)]
         while len(slots) < 4: slots.append(dict(name='Free', patch=free_patch(f'{outdir}/Free.pch2'), enabled=0, keyboard=0))
         pp = f'{outdir}/{name}{tag}.prf2'; write_prf2(pp, slots, bpm=P['g2bpm'], global_knobs=gk); files.append(pp)
@@ -544,6 +575,7 @@ def main():
     ap.add_argument('--grid', type=int, choices=(2, 3, 4, 6, 8, 12), help='steps per beat (4 = 16ths). Default: auto')
     ap.add_argument('--sound', type=int, choices=range(1, 9), help='starting variation/sound 1-8 for every slot (default: 1 Soft Keys, 8 Bass for a low bottom line)')
     ap.add_argument('--bends', choices=('main', 'follow', 'off'), default='main', help='pitch bend: main pitch per note (default), follow in semitone steps, or ignore')
+    ap.add_argument('--sounds', choices=SOUND_SETS, help='sound set for melody/chain slots (default: sid for .sid files, else classic)')
     ap.add_argument('--chain', action='store_true', help='play ONE track across slots A -> B -> C -> D (longer pieces; no control slot)')
     ap.add_argument('--song', type=int, help='NSF / NSFe / SID files: which song of the file (default: its starting song)')
     ap.add_argument('--start', type=float, help='convert only a section: first beat (quarter notes from the start of the file)')
@@ -562,7 +594,7 @@ def main():
         if section[0] >= section[1]: raise SystemExit('--start must be before --end')
     try:
         P = plan(S, pick=[int(x) for x in a.pick.split(',')] if a.pick else None, parts=a.parts, grid=a.grid, sound=a.sound,
-                 chain=a.chain, section=section, bpm=a.bpm, loop=not a.no_loop)
+                 chain=a.chain, section=section, bpm=a.bpm, loop=not a.no_loop, sset=a.sounds)
     except ValueError as e: raise SystemExit(str(e))
     if P['note']: print('! ' + P['note'])
     files = write(P, a.out or os.path.join(os.path.dirname(os.path.abspath(a.midi)), f"{S['name']} G2"))
