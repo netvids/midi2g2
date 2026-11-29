@@ -128,7 +128,7 @@ function accuracyUi() {                                 // levels 3-4 drive the 
   cl.disabled = hi;
   if (hi && soundSet !== 'sid') { soundSet = 'sid'; $('sset').value = 'sid'; soundByLine = new Map(); }
   $('accField').classList.toggle('hidden', !isSid());       // SID files only: MIDI and NSF convert as before
-  $('accHelp').textContent = isSid() ? '2: the noise drums and arpeggios as their own items. 3: each slot follows the tune\u2019s waveform and pulse width per note and its filter 4 times per bar. 4: also filter and pulse-width sweeps every step, ring mod and sync. Higher levels add sequencers to the slots, so they fill up sooner: each performance holds fewer bars and a song may need more performances. Levels 3 and 4 add only what the tune uses, on the SID sound set.'
+  $('accHelp').textContent = isSid() ? '2: fast arpeggios as real chords in a chord slot (noise drums are skipped, like MIDI drums). 3: each slot follows the tune\u2019s waveform and pulse width per note and its filter 4 times per bar. 4: also filter and pulse-width sweeps every step, ring mod and sync. Higher levels add sequencers to the slots, so they fill up sooner: each performance holds fewer bars and a song may need more performances. Levels 3 and 4 add only what the tune uses, on the SID sound set.'
                                      : 'For SID files only.';
 }
 $('acc').addEventListener('change', () => reread(true));   // other items to choose from: start from the defaults
@@ -177,8 +177,8 @@ async function openSong(song) {
         : n.loopEnd ? 'The song loops: one full pass was read.' : (n.times && n.times[n.song - 1] > 0) ? 'The song was read to the length stored in the file. Use the section to pick a part.' : 'No loop was found, so the first 4 minutes were read. Use the section to pick a part.') +
       (n.chip !== 'sid' && (n.chips & 3) ? ` Extra sound chip channels are read too (${['VRC6', 'VRC7'].filter((_, k) => n.chips & (1 << k)).join(', ')}).` : '') +
       (n.chip !== 'sid' && (n.chips & ~3) ? ` This file also uses ${['', '', 'FDS', 'MMC5', 'Namco 163', 'Sunsoft 5B'].filter((x, k) => x && n.chips & (1 << k)).join(', ') || 'another sound chip'}, whose channels are not read, so parts may be missing.` : '') +
-      (n.chip === 'sid' ? (accuracy() >= 2 ? ' The tempo is estimated from the notes; noise drums and arpeggio chords are listed as their own items.'
-                                           : ' The tempo is estimated from the notes; noise drums are skipped and fast arpeggios become single notes (accuracy 2 and up keeps them).')
+      (n.chip === 'sid' ? (accuracy() >= 2 ? ' The tempo is estimated from the notes; arpeggio chords are listed as their own items; noise drums are skipped.'
+                                           : ' The tempo is estimated from the notes; noise drums are skipped and fast arpeggios become single notes (accuracy 2 and up keeps the arpeggios as chords).')
                         : ' The tempo is estimated from the notes; noise and sample drums are skipped.');
   }
   drop.classList.add('hidden'); $('work').classList.remove('hidden'); $('bar').classList.remove('hidden');
@@ -212,11 +212,10 @@ function render() {
   const box = $('lines'); box.textContent = '';
   let tEnd = 0, pLo = 127, pHi = 0;
   for (const l of A.lines) for (const [s, e, n] of l.notes) { tEnd = Math.max(tEnd, e); pLo = Math.min(pLo, n); pHi = Math.max(pHi, n); }
-  const nChords = A.lines.filter(l => l.kind === 'chords').length, nDrums = A.lines.filter(l => l.kind === 'drums').length, nMono = A.lines.length - nChords - nDrums;
-  $('linesHelp').textContent = [`${nMono} mono line${nMono === 1 ? '' : 's'}`, nDrums ? `${nDrums} noise drum line${nDrums > 1 ? 's' : ''}` : '', nChords ? `${nChords} chord track${nChords > 1 ? 's' : ''}` : '']
-    .filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1') + ` found. ` + (chainMode ? 'Pick the one line to play across slots A to D.' : `Give up to ${parts} of them a slot.`) + (nChords ? ' A chord track plays its chords in one slot; its split lines are there too if you’d rather use single notes.' : '');
+  const nChords = A.lines.filter(l => l.kind === 'chords').length;
+  $('linesHelp').textContent = `${A.lines.length - nChords} mono line${A.lines.length - nChords === 1 ? '' : 's'}` + (nChords ? ` and ${nChords} chord track${nChords > 1 ? 's' : ''}` : '') + ` found. ` + (chainMode ? 'Pick the one line to play across slots A to D.' : `Give up to ${parts} of them a slot.`) + (nChords ? ' A chord track plays its chords in one slot; its split lines are there too if you’d rather use single notes.' : '');
   const mk = list => list.map((s, i) => `<option value="${i}">${i + 1} ${s}</option>`).join('');
-  const opts = mk(soundSet === 'sid' ? T.sounds_sid : T.sounds), chordOpts = mk(T.chord_sounds), drumOpts = mk(T.drum_sounds);
+  const opts = mk(soundSet === 'sid' ? T.sounds_sid : T.sounds), chordOpts = mk(T.chord_sounds);
   for (const l of A.lines) {
     const s = assign.get(l.id), on = s !== undefined;
     const row = document.createElement('div'); row.className = 'line' + (on ? ' on' : '');
@@ -240,11 +239,11 @@ function render() {
     pb.addEventListener('click', () => playRow(l));
     const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = l.name; head.append(pb, nm);
     const sub = document.createElement('div'); sub.className = 'sub';
-    sub.textContent = (l.program != null ? M2G.GM_NAMES[l.program] + ' · ' : '') + (l.kind === 'chords' ? 'Chords: ' : l.kind === 'drums' ? 'Noise drums: ' : '') + `${l.notes.length} ${l.kind === 'drums' ? 'hits' : 'notes'}, ${noteName(Math.min(...l.notes.map(x => x[2])))} to ${noteName(Math.max(...l.notes.map(x => x[2])))}`;
+    sub.textContent = (l.program != null ? M2G.GM_NAMES[l.program] + ' · ' : '') + (l.kind === 'chords' ? 'Chords: ' : '') + `${l.notes.length} notes, ${noteName(Math.min(...l.notes.map(x => x[2])))} to ${noteName(Math.max(...l.notes.map(x => x[2])))}`;
     const cv = document.createElement('canvas'); cv.className = 'roll';
     meta.append(head, sub, cv); row.dataset.id = l.id;
     const sd = document.createElement('div'); sd.className = 'snd';
-    const sel = document.createElement('select'); sel.innerHTML = l.kind === 'chords' ? chordOpts : l.kind === 'drums' ? drumOpts : opts; sel.disabled = !on; sel.value = soundOf(l.id);
+    const sel = document.createElement('select'); sel.innerHTML = l.kind === 'chords' ? chordOpts : opts; sel.disabled = !on; sel.value = soundOf(l.id);
     sel.setAttribute('aria-label', 'Starting sound for ' + l.name);
     sel.addEventListener('change', () => { soundByLine.set(l.id, +sel.value); update(); });
     sd.appendChild(sel);

@@ -146,7 +146,7 @@ def sounding(frs, fps, clock, v):
 def note_of(hz): return 69 + 12 * math.log2(hz / 440)
 
 def noise_hits(frs, fps, clock, v, attacks=None):
-    """Noise sounds of voice v as (start frame, end frame, note): what extract() skips as drums. A burst of noise of
+    """Noise sounds of voice v as (start frame, end frame, note): what extract() skips. A burst of noise of
     3 frames or less that runs straight into a pitched note without a new attack is that note's attack, not a drum;
     attacks (a dict) receives {first pitched frame: first noise frame} for those."""
     snd = sounding(frs, fps, clock, v); hits, cur = [], None
@@ -160,12 +160,6 @@ def noise_hits(frs, fps, clock, v, attacks=None):
         if noisy and cur is None: cur = [f, int(math.floor(note_of(hz) + 0.5))]
     if cur: hits.append((cur[0], len(snd), cur[1]))
     return hits
-
-def hit_decay(frs, hits, v, fps):
-    """How long the noise hits sound, in ms (typical): the decay, or the gate time plus the release when the gate
-    closes first. Picks the drum sound."""
-    ds = sorted(min(DECAY_MS[frs[s][v][2] & 15], (e - s) * 1000 / fps + DECAY_MS[frs[s][v][3] & 15]) for s, e, n in hits)
-    return ds[len(ds) // 2]
 
 def extract_raw(frs, fps, clock, v):
     """extract()'s raw notes of voice v, before reduce_fast(): [start, note, started by a trigger, end]."""
@@ -195,7 +189,7 @@ def arp_groups(frs, fps, clock, v):
     return out
 
 def read_sid(data, song=None, accuracy=1):
-    """-> (tracks, bpm, info). accuracy 2+: extra tracks for noise drums and arpeggio chords (marked 'extra');
+    """-> (tracks, bpm, info). accuracy 2+: extra tracks for arpeggio chords (marked 'extra'); noise drums are skipped;
     accuracy 3+: info['regs'] keeps the registers the lanes need (see lanes.py)."""
     h = header(data); song = h['start'] if song is None else song
     if not 1 <= song <= h['songs']: raise ValueError(f"This file has songs 1 to {h['songs']}.")
@@ -227,11 +221,6 @@ def read_sid(data, song=None, accuracy=1):
     end = len(frs) if loop_end is None else loop_end
     to_beats = lambda f: (f - t0) * 100 / beat
     if accuracy >= 2:
-        for v in range(3):
-            hits = [(s, min(e, end), n) for s, e, n in noise_hits(frs, fps, clock, v) if s < end and 5 <= n <= 127]
-            if len(hits) >= 4:
-                tracks.append(dict(name=f'Voice {v + 1} drums', notes=[(to_beats(s), to_beats(max(s + 1, e)), n, 100, ()) for s, e, n in hits],
-                                   program=None, sound=None, voice=v, extra='drums', decay=hit_decay(frs, hits, v, fps)))
         for v in range(3):
             groups = [(s, min(e, end), ps) for s, e, ps in arp_groups(frs, fps, clock, v) if s < end]
             if sum(len(ps) > 1 for s, e, ps in groups) >= 2:

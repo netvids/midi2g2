@@ -11,18 +11,11 @@ from g2lib import *
 SPEC = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sid_voice.json')))
 SID_SOUNDS = ['SID Pulse', 'SID PWM Lead', 'SID Saw', 'SID Triangle', 'SID Mixed Pluck', 'SID Filter Sweep', 'SID PWM Pluck', 'SID Noise']
 SID_FROM_CLASSIC = [3, 3, 0, 1, 2, 6, 5, 2]       # classic sound index -> closest SID variation (keeps the per-part choice)
-DRUM_SOUNDS = [  # drum slots (accuracy 2+): the SID voice on noise. name, decay ms, filter (type, Hz) or None, drive, noise width
-    ('Noise Drums', 150, None, 24, 100), ('Tight Noise', 60, None, 24, 100), ('Long Noise', 400, None, 24, 100),
-    ('Snappy', 120, ('hp', 1500), 24, 100), ('Deep', 200, ('lp', 700), 24, 100), ('Hats', 40, ('hp', 5000), 24, 100),
-    ('Noise Wash', 900, None, 24, 100), ('Crunch', 150, None, 90, 60)]
-def drum_default(decay_ms):
-    """The unfiltered drum sound whose decay is nearest the tune's."""
-    return min((0, 1, 2, 6), key=lambda i: abs(math.log(DRUM_SOUNDS[i][1] / max(1, decay_ms or 150))))
 
-def sid_synth(V, FX, sound, buses=True, opts=None, drums=False):
+def sid_synth(V, FX, sound, buses=True, opts=None):
     """Note logic + SID voice in the voice area (cols 1-2), SID filter in the FX area. Same return keys as the classic
     synth where they apply, plus 'gate_targets': the inputs the final gate must reach.
-    drums: the 8 variations become DRUM_SOUNDS. opts (accuracy 3-4, see lanes.synth_opts): wave ('lane' = a Mux8-1
+    opts (accuracy 3-4, see lanes.synth_opts): wave ('lane' = a Mux8-1
     picks the waveform from a lane, or a fixed waveform 0-4), ring (partner oscillator for ring mod / sync), pw ('lane'
     or a fixed raw level), filtered, res, modes (lp, bp, hp), cut ('lane' or a fixed raw cutoff), attack (ms of noise
     at each note start). Returns the inputs the lanes connect to: wave_ctrl, pw_in, partner_pitch, cut_in."""
@@ -56,7 +49,6 @@ def sid_synth(V, FX, sound, buses=True, opts=None, drums=False):
     if tin: con(V, tin.outputs.OutL, mods['PITCH 1'].inputs.In3, BLUE)
     targets = [mods['ENVELOPE 1'].inputs.Gate, mods['PW SYNC 1'].inputs.In, mods['TO FX AREA'].inputs.In3]
     ext = {}
-    if drums: _drums(mods)
     if o: ext = _apply(V, FX, vst, mods, o, tin, targets)
     if buses:
         for t in targets: con(V, g2.outputs.Out1, t, YEL)
@@ -73,22 +65,6 @@ def sid_knobs(P, sy):
     knobs(P, 'A2', [sy['fe'].params.Attack, sy['fe'].params.Decay, sy['fe'].params.Sustain, sy['fe'].params.Release,
                     sy['wave'].params.Sel if hasattr(sy['wave'].params, 'Sel') else None, sy['pw'].params.Rate, sy['pw'].params.Phase, sy['level'].params.Lev])
     cc(P, 74, sy['flt'].params.Freq); cc(P, 71, sy['flt'].params.Res); cc(P, 73, sy['amp'].params.Attack); cc(P, 72, sy['amp'].params.Release)
-
-def _drums(mods):
-    """The 8 variations as noise drums: short envelope, no sustain, optional filter, the tune's noise pitch."""
-    col = lambda i: [d[i] for d in DRUM_SOUNDS]
-    setp(mods['WAVEFORM 1'].params.Sel, 4)
-    env = mods['ENVELOPE 1']
-    setp(env.params.Attack, env_time(1)); setp(env.params.Decay, [env_time(ms) for ms in col(1)])
-    setp(env.params.Sustain, 0); setp(env.params.Release, [env_time(min(ms, 80)) for ms in col(1)])
-    filt = col(2)
-    setp(mods['FILTER ROUTING'].params.On1, [int(f is not None) for f in filt]); setp(mods['FILTER ROUTING'].params.Lev1, 127)
-    setp(mods['FILTER MODE'].params.On1, [int(f is not None and f[0] == 'lp') for f in filt])
-    setp(mods['FILTER MODE'].params.On2, 0)
-    setp(mods['FILTER MODE'].params.On3, [int(f is not None and f[0] == 'hp') for f in filt])
-    setp(mods['SID FILTER'].params.Freq, [filter_freq(f[1]) if f else 96 for f in filt]); setp(mods['SID FILTER'].params.Res, 0)
-    setp(mods['FILTER MOD'].params.Lev1, 0)
-    setp(mods['6581 DRIVE'].params.Amount, col(3)); setp(mods['NOISE 1'].params.Width, col(4))
 
 def _apply(V, FX, vst, mods, o, tin, targets):
     """The accuracy 3-4 changes (see sid_synth). Settings taken from the tune apply to all 8 variations."""

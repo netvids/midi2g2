@@ -211,7 +211,7 @@ to the one before:
 | Level | Adds | Cost |
 |---|---|---|
 | 1 · Notes | the notes of the three voices (as before) | none |
-| 2 · Drums, arp chords | the noise drums as their own line, played on a noise voice with 8 drum sounds; fast arpeggios as real chords in a chord slot; notes start where their noise attack starts. A voice that is mostly arpeggios plays as its chords, and free slots get the drums | none, but each new item uses a slot if you give it one |
+| 2 · Arp chords | fast arpeggios as real chords in a chord slot; notes start where their noise attack starts. A voice that is mostly arpeggios plays as its chords. Noise drums are skipped at every level, like MIDI drums | none, but a chord item uses a slot if you give it one |
 | 3 · Wave, PW, filter | each SID-voice slot follows the tune's waveform and pulse width per note, and its filter cutoff 4 times per bar; resonance, filter type, filter on/off and noise attacks are set from the tune | a lane of sequencers per thing the tune changes: a few bars fewer per performance |
 | 4 · Sweeps, ring, sync | cutoff and pulse width every step when they sweep inside notes; ring mod and hard sync, with the partner voice's pitch played inside the slot | heavy: often about half the bars per performance |
 
@@ -226,7 +226,7 @@ notes, not the lanes. Not tested on the hardware yet: please report how it sound
   longer pieces split into numbered performances.
 - Performance files are kept under 64 KB (the G2 editor refuses bigger ones).
 - Note pitches never travel between areas or slots; only short start pulses do.
-- Drums (MIDI channel 10, NSF noise/DMC channels) are skipped (SID noise drums are read from accuracy level 2); extra
+- Drums (MIDI channel 10, NSF noise/DMC channels, SID noise) are skipped; extra
   NSF sound chips other than VRC6/VRC7 are not read.
 - SID accuracy levels approximate the chip: the cutoff follows a 6581-like curve, resonance and filter type are fixed
   per slot, pulse width and cutoff move at most once per step, and ring mod / sync use the partner's pitch rounded to
@@ -240,7 +240,7 @@ notes, not the lanes. Not tested on the hardware yet: please report how it sound
 | `python/gui.py` | the browser page's server: `python python/gui.py` serves `gui/` and converts with `midi2g2.py` |
 | `gui/` | the browser page (`index.html`, `app.js`, the preview player `player.js`, and `api.js`, which asks `gui.py` to read and convert) |
 | `python/templates.json` | pre-built, verified patch templates with their sizes (`make_templates.py` regenerates them) |
-| `tests/` | public-domain test inputs, `cases.txt`, and `run_tests.py` (converts every case and checks it with `verify.py`); `make_test_sid_full.py` builds the SID that uses drums, arpeggios, filter, PWM, ring mod and sync |
+| `tests/` | public-domain test inputs, `cases.txt`, and `run_tests.py` (converts every case and checks it with `verify.py`); `make_test_sid_full.py` builds the SID that uses noise drums (skipped), arpeggios, filter, PWM, ring mod and sync |
 | `examples/` | public-domain example files (Ode to Joy as MIDI, NSF, NSFe and SID) |
 | `screenshots/` | the screenshot shown above |
 

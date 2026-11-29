@@ -125,9 +125,6 @@ def main():
     fs, as_ = find(ps, 'SID FILTER'), find(ps, 'ENVELOPE 1'); rf = lambda p: [p.module.area.index, p.module.index, p.index]
     out['knobs_sid'] = dict(cutoff=rf(fs.params.Freq), release=rf(as_.params.Release), attack=rf(as_.params.Attack))
     out['sid_from_classic'] = sidvoice.SID_FROM_CLASSIC
-    # ---------------- drum slots (accuracy 2): SID melody slots with the drum variations (the text note differs too)
-    SSET = 'drums'; out['templates_drums'], _ = melody_templates()
-    out['drum_sounds'] = [[d[0], d[1]] for d in sidvoice.DRUM_SOUNDS]
     SSET = 'classic'
     # ---------------- chord slots
     out['chord'] = {}; out['chord_sounds'] = [x[0] for x in C.CHORD_SOUNDS]; out['chord_capacity'] = {}

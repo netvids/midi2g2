@@ -21,7 +21,7 @@ Python only (the web page has no accuracy levels)."""
 import math
 from g2lib import *
 
-LEVELS = [(1, 'Standard'), (2, 'Drums and arpeggio chords'), (3, 'Filter, waveform and pulse width'), (4, 'Sweeps, ring mod and sync')]
+LEVELS = [(1, 'Standard'), (2, 'Arpeggio chords'), (3, 'Filter, waveform and pulse width'), (4, 'Sweeps, ring mod and sync')]
 W_TRI, W_SAW, W_PULSE, W_MIXED, W_NOISE, W_RING, W_SSAW, W_SPULSE = range(8)       # Mux8-1 inputs 1-8
 WAVE_NAMES = ('triangle', 'saw', 'pulse', 'mixed', 'noise', 'ring-mod triangle', 'synced saw', 'synced pulse')
 REST = 0
