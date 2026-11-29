@@ -127,7 +127,7 @@ function accuracyUi() {                                 // levels 3-4 drive the 
   const hi = accuracy() >= 3, cl = $('sset').querySelector('option[value="classic"]');
   cl.disabled = hi;
   if (hi && soundSet !== 'sid') { soundSet = 'sid'; $('sset').value = 'sid'; soundByLine = new Map(); }
-  $('acc').disabled = !isSid();
+  $('accField').classList.toggle('hidden', !isSid());       // SID files only: MIDI and NSF convert as before
   $('accHelp').textContent = isSid() ? '2: the noise drums and arpeggios as their own items. 3: each slot follows the tune\u2019s waveform and pulse width per note and its filter 4 times per bar. 4: also filter and pulse-width sweeps every step, ring mod and sync. Higher levels add sequencers to the slots, so they fill up sooner: each performance holds fewer bars and a song may need more performances. Levels 3 and 4 add only what the tune uses, on the SID sound set.'
                                      : 'For SID files only.';
 }
