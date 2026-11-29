@@ -49,3 +49,5 @@ acc3|Ode to Joy full test.sid|--accuracy 3 --parts 4
 acc4|Ode to Joy full test.sid|--accuracy 4 --parts 4
 acc3c|Ode to Joy full test.sid|--accuracy 3 --chain
 acc4s|Ode to Joy full test.sid|--accuracy 4 --start 8 --end 40 --no-loop --pick 0,2 --parts 2
+acc2b|Ode to Joy full test.sid|--accuracy 2
+acc2c|Ode to Joy full test.sid|--accuracy 2 --parts 4 --sounds classic

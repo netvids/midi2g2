@@ -40,7 +40,7 @@ def default_pick(lines, parts):
     cand = []
     for l in lines:
         if l['in_chords']: continue
-        if l['kind'] == 'chords':                      # chords that change faster than every half beat play better as a line
+        if l['kind'] == 'chords' and not l.get('extra'):   # chords that change faster than every half beat play better as a line
             spb0 = choose_grid([l])
             if C.choose_chord_step(l, spb0) / spb0 < 0.5:
                 sub = [x for x in lines if x['kind'] == 'line' and x['tid'] == l['tid']]
@@ -399,7 +399,7 @@ def perf_size(parts, b0, b1, short, control, sset='classic'):
             nseq = math.ceil((b1 - b0) * 16 // k / 16)
             blobs.append(_blob_len(T['chord'][str(len(st))][str(nseq)]['blob']))
         else:
-            blobs.append(_blob_len(T['templates' if sset == 'classic' and kind != 'drums' else 'templates_sid'][str(b1 - b0)]['blob']))
+            blobs.append(_blob_len(T['templates_drums' if kind == 'drums' else 'templates' if sset == 'classic' else 'templates_sid'][str(b1 - b0)]['blob']))
         names.append(f'{short} {"ABCD"[si]}')
     nknobs = 3 * len(parts)
     if control: blobs.append(_blob_len(T['control'])); names.append(f'{short[:9]} Ctrl'); nknobs += 3
@@ -522,6 +522,7 @@ def plan(S, pick=None, parts=3, grid=None, sound=None, sounds=None, chain=False,
     if section: chosen = [clip(l, *section) for l in chosen]
     end = (section[1] - section[0]) if section else max(x[1] for l in chosen for x in l['notes'])
     nv, nf = capacity(sset); per_perf = nv + nf
+    if any(l['kind'] == 'drums' for l in chosen): per_perf = min(per_perf, sum(capacity('drums')))   # drum slots are SID-voice patches
     cinfo = {}
     for l in chosen:
         if l['kind'] == 'chords':
