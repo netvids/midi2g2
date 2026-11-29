@@ -17,7 +17,7 @@ Lanes only appear when the tune uses what they carry, so a level costs only what
 Per-note lanes advance on each note's trigger (delayed 2.5 ms so the step is taken after the restart), so their
 length follows the number of notes; per-step and 4-per-bar lanes follow the clock like the note sequencers.
 All lanes are 16-step SeqLev / SeqNote chains: 3 module outputs each, the unit of the area budgets.
-Python only (the web page has no accuracy levels)."""
+The web page has a matching port of this file that writes identical patches."""
 import math
 from g2lib import *
 

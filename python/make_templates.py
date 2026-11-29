@@ -6,6 +6,8 @@ HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import midi2g2 as M
 import chords as C
 from g2lib import *
+from g2lib import G2OOLS
+from nord.g2.file import PatchDescription
 
 TMP = tempfile.mkdtemp()
 
@@ -116,6 +118,30 @@ def chain_templates():
         print(SSET, 'chain', role, len(A), 'bytes ok')
     return res, cap
 
+def writer_data():
+    """What the web page's patch writer (web/lanes.js, accuracy 3-4) needs to build SID melody slots with lanes the way
+    g2ools does: every module type, the SID voice spec, colours, the init patch's settings and the patch sections that
+    never change in a melody slot (copied as they are)."""
+    import sidvoice
+    types = {}
+    for t in MODULES.modules:
+        types[t.shortnm] = dict(id=t.id, h=t.height, i=[[c.name, c.type] for c in t.inputs], o=[[c.name, c.type] for c in t.outputs],
+                                p=[[p.name, p.type.default, list(p.labels)] for p in t.params], m=[x.type.default for x in t.modes])
+    pf, _ = M.part_patch('t', [[(0, 0)] * 16], 0, f'{TMP}/w.pch2', sset='sid')
+    b, secs, k = blob(pf), [], 0
+    while k < len(b):
+        n = 3 + (b[k + 1] << 8 | b[k + 2]); secs.append(b[k:k + n]); k += n
+    assert [s[0] for s in secs] == [0x21, 0x4a, 0x4a, 0x69, 0x52, 0x52, 0x4d, 0x4d, 0x4d, 0x65, 0x62, 0x60, 0x5b, 0x5b, 0x5b, 0x5a, 0x5a, 0x6f]
+    raw = lambda i: base64.b64encode(secs[i]).decode()
+    _, P0 = new_patch()
+    d = pf.patch.description
+    return dict(types=types, spec=sidvoice.SPEC, desc={a: getattr(d, a) for a, _ in PatchDescription.description_attrs},
+                curnote=raw(3), settings=raw(6), morph=raw(9), labels=raw(12),
+                ctrls=[[c.midicc, c.param.module.area.index, c.param.module.index, c.param.index] for c in P0.ctrls],
+                cable=dict(red=RED, blue=BLUE, yellow=YEL), mc={k: getattr(MC, k) for k in dir(MC) if not k.startswith('_') and isinstance(getattr(MC, k), int)},
+                conn={k: getattr(g2conncolors, k) for k in ('blue', 'blue_red', 'red', 'yellow', 'orange', 'yellow_orange')},
+                g2t=[float(l.split()[1]) for l in open(os.path.join(G2OOLS, 'build', 'g2adsrtime.txt')) if l.strip()])
+
 def main():
     global SSET
     out = {}
@@ -183,6 +209,7 @@ def main():
     out['control'] = base64.b64encode(blob(D)).decode(); out['free'] = base64.b64encode(blob(F)).decode()
     out['knobs'] = dict(cutoff=ref(fl.params.Freq), release=ref(am.params.Release), attack=ref(am.params.Attack),
                         room=ref(find(D, 'Room').params.Time), retL=ref(find(D, 'Return L').params.Lev1), retR=ref(find(D, 'Return R').params.Lev1))
+    out['writer'] = writer_data()
     json.dump(out, open(os.path.join(HERE, 'templates.json'), 'w'), separators=(',', ':'))
     print('written', os.path.getsize(os.path.join(HERE, 'templates.json')), 'bytes')
 
