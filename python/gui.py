@@ -15,7 +15,9 @@ import midi2g2 as M
 from gm import GM_NAMES
 
 _T = json.load(open(os.path.join(HERE, 'templates.json'), encoding='utf-8'))
+import sidvoice
 META = dict(sounds=_T['sounds'], sounds_sid=_T['sounds_sid'], sid_from_classic=_T['sid_from_classic'], chord_sounds=_T['chord_sounds'],
+            drum_sounds=[d[0] for d in sidvoice.DRUM_SOUNDS],
             chain_capacity=_T['chain_capacity'], gm=GM_NAMES)
 LOCK = threading.Lock()                       # g2ools builds patches in module-level state: one conversion at a time
 SONGS = {}                                    # token -> dict(S, path, warnings); the last few files read
@@ -31,10 +33,10 @@ def midi_meta(path):
             elif msg.type == 'time_signature' and sig is None: sig = msg.numerator * 4 / msg.denominator
     return sig or 4, (['The file changes tempo: only the first tempo is used.'] if len(tempos) > 1 else [])
 
-def analyse(data, name, bends, song):
+def analyse(data, name, bends, song, accuracy=1):
     d = tempfile.mkdtemp(dir=TMP); path = os.path.join(d, os.path.basename(name) or 'song.mid')
     open(path, 'wb').write(data)
-    S = M.load_song(path, bends, song)
+    S = M.load_song(path, bends, song, accuracy)
     if S['info']: bpb, warnings = 4, []
     else: bpb, warnings = midi_meta(path)
     token = uuid.uuid4().hex
@@ -42,7 +44,7 @@ def analyse(data, name, bends, song):
     while len(SONGS) > 32: SONGS.pop(next(iter(SONGS)))      # the page sends its file again if it was dropped (410)
     lines = []
     for l in S['lines']:
-        x = dict(l, snd=[[M.default_sound(l, i, n) for i in range(n)] for n in range(1, 5)])
+        x = dict(l, snd=[[M.drum_sound(l) if l['kind'] == 'drums' else M.default_sound(l, i, n) for i in range(n)] for n in range(1, 5)])
         lines.append(x)
     info = S['info']
     nsf = None if not info else dict(songs=info['songs'], song=info['song'], title=info.get('title', ''), artist=info.get('artist', ''),
@@ -107,7 +109,7 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 if u.path == '/api/analyse':
                     q = {k: v[0] for k, v in parse_qs(u.query).items()}
-                    r = analyse(body, q.get('name', 'song.mid'), q.get('bends', 'main'), int(q['song']) if q.get('song') else None)
+                    r = analyse(body, q.get('name', 'song.mid'), q.get('bends', 'main'), int(q['song']) if q.get('song') else None, int(q.get('accuracy') or 1))
                     return self.send(200, json.dumps(r), 'application/json')
                 req = json.loads(body or b'{}')
                 if u.path == '/api/convert': return self.send(200, json.dumps(convert(req)), 'application/json')

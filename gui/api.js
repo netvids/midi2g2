@@ -20,7 +20,7 @@ async function withSong(A, path, opts) {
   try { return await call(path, body()); }
   catch (err) {
     if (err.status !== 410 || !SRC.has(A)) return failed(err);
-    const s = SRC.get(A), again = await analyse(s.bytes, s.fileName, s.bends, s.song);
+    const s = SRC.get(A), again = await analyse(s.bytes, s.fileName, s.bends, s.song, s.accuracy);
     A.token = again.token;           // same file, same reading: only the token is new
     return call(path, body()).catch(failed);
   }
@@ -31,8 +31,8 @@ function failed(err) {             // the Python program was stopped: say how to
 }
 
 // file bytes -> lines found (and, for NSF / NSFe / SID, the song info)
-async function analyse(bytes, fileName, bendsMode = 'main', song = null) {
-  const q = { name: fileName, bends: bendsMode }; if (song !== null && song !== undefined) q.song = song;
+async function analyse(bytes, fileName, bendsMode = 'main', song = null, accuracy = 1) {
+  const q = { name: fileName, bends: bendsMode, accuracy }; if (song !== null && song !== undefined) q.song = song;
   return (await call('/api/analyse', bytes, q).catch(failed)).json();
 }
 let lastA = null;
@@ -56,8 +56,8 @@ async function save(A, opts) {
 }
 
 root.M2G = {
-  analyse: (bytes, fileName, bends = 'main', song = null) => analyse(bytes, fileName, bends, song).then(A => {
-    SRC.set(A, { bytes, fileName, bends, song }); return (lastA = A);
+  analyse: (bytes, fileName, bends = 'main', song = null, accuracy = 1) => analyse(bytes, fileName, bends, song, accuracy).then(A => {
+    SRC.set(A, { bytes, fileName, bends, song, accuracy }); return (lastA = A);
   }),
   defaultPick, defaultSound, clip, convert, save, GRID_NAMES, GM_NAMES: T.gm,
 };

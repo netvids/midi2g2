@@ -101,7 +101,8 @@ Keep the terminal window open while you use the page; press **Ctrl+C** in it whe
 1. Drop a `.mid`, `.nsf`, `.nsfe` or `.sid` file onto the big display, or click it to choose one.
    Want something to try? Use the files in `examples/`.
 2. Choose which lines go to slots A–D and the mode (3 parts + control slot, 4 parts, or one line chained A→B→C→D).
-   Adjust the sound set (Classic or SID), grid, tempo or section if you like.
+   Adjust the sound set (Classic or SID), grid, tempo or section if you like. For a SID file, the **Accuracy** menu
+   under the sound set chooses how closely the slots follow the tune (see [SID accuracy levels](#sid-accuracy-levels)).
 3. Press play to hear a preview, and change the choices until it sounds right.
 4. Press **Save G2 files**. You get a zip with the `.prf2` performance, one `.pch2` patch per slot and a
    `CONVERSION.txt` report.
@@ -144,6 +145,7 @@ Long pieces are split into several numbered performances.
 | `--grid 4` | steps per beat: 2, 3, 4 (16ths), 6, 8 or 12. Default: chosen automatically |
 | `--sound 5` | starting sound 1–8 for every slot |
 | `--sounds sid` | sound set for melody and chained slots: `classic` or `sid` (C64-style). Default: `sid` for SID files, `classic` otherwise |
+| `--accuracy 3` | SID files: how closely to follow the tune, 1–4 (default 1). Higher levels fit fewer bars per performance; see [SID accuracy levels](#sid-accuracy-levels) |
 | `--bends follow` | pitch bend: `main` (default), `follow` in semitone steps, or `off` |
 | `--start 32 --end 96` | convert only a section, in beats (quarter notes) from the start |
 | `--bpm 100` | override the file's tempo |
@@ -158,6 +160,7 @@ python python/midi2g2.py song.mid --pick 3,0,5 --parts 4 --grid 4 --start 32 --e
 python python/midi2g2.py tune.nsf --song 2
 python python/midi2g2.py tune.sid --chain
 python python/midi2g2.py song.mid --sounds sid       # C64-style voices for a MIDI file
+python python/midi2g2.py tune.sid --accuracy 3 --parts 4   # follow the tune's waveforms, pulse width and filter
 ```
 
 Run `python python/midi2g2.py --help` for the full list.
@@ -190,7 +193,8 @@ Run `python python/midi2g2.py --help` for the full list.
   General MIDI programs choose a fitting starting sound.
 - **NSF / NSFe:** the file's own sound driver runs on a built-in 6502 emulator; pulse 1, pulse 2 and triangle become lines
   (plus VRC6 and VRC7 channels). Loops are detected, the tempo is estimated.
-- **SID:** the tune's player runs the same way; the three SID voices become lines.
+- **SID:** the tune's player runs the same way; the three SID voices become lines. The accuracy levels below follow
+  more of the tune.
 - **On the G2:** each slot is a mono patch with chained 16-step SeqNote sequencers and its synth in the voice area.
   The step clock is the master clock's 1/96 output divided, so the G2 runs at the piece's real tempo.
   Modes: 3 parts + transpose/reverb slot, 4 parts, or one track chained through slots A→B→C→D.
@@ -199,23 +203,44 @@ Run `python python/midi2g2.py --help` for the full list.
   noise waveforms, through a 6581-style low/band/high-pass filter in the FX area). SID files start on the SID set,
   everything else on Classic; either can be chosen. Chord slots use their own chord sounds.
 
+### SID accuracy levels
+
+For SID files, the **Accuracy** menu (or `--accuracy`) chooses how much of the tune the slots follow. Each level adds
+to the one before:
+
+| Level | Adds | Cost |
+|---|---|---|
+| 1 · Notes | the notes of the three voices (as before) | none |
+| 2 · Drums, arp chords | the noise drums as their own line, played on a noise voice with 8 drum sounds; fast arpeggios as real chords in a chord slot; notes start where their noise attack starts. A voice that is mostly arpeggios plays as its chords, and free slots get the drums | none, but each new item uses a slot if you give it one |
+| 3 · Wave, PW, filter | each SID-voice slot follows the tune's waveform and pulse width per note, and its filter cutoff 4 times per bar; resonance, filter type, filter on/off and noise attacks are set from the tune | a lane of sequencers per thing the tune changes: a few bars fewer per performance |
+| 4 · Sweeps, ring, sync | cutoff and pulse width every step when they sweep inside notes; ring mod and hard sync, with the partner voice's pitch played inside the slot | heavy: often about half the bars per performance |
+
+Higher levels add sequencers to the slots, so they fill up sooner: each performance holds fewer bars, and a song may
+need more performances. Levels 3 and 4 only add what the tune actually uses (a tune with no filter gets no filter
+lane), and they use the SID sound set. In 1-track mode the slots follow the notes only. The page's preview plays the
+notes, not the lanes. Not tested on the hardware yet: please report how it sounds.
+
 ## Limits
 
 - About 31 bars of 16 steps per melody slot with the Classic set, 27 with the SID set (29 / 25 per chained slot);
   longer pieces split into numbered performances.
 - Performance files are kept under 64 KB (the G2 editor refuses bigger ones).
 - Note pitches never travel between areas or slots; only short start pulses do.
-- Drums (MIDI channel 10, NSF noise/DMC channels) are skipped; extra NSF sound chips other than VRC6/VRC7 are not read.
+- Drums (MIDI channel 10, NSF noise/DMC channels) are skipped (SID noise drums are read from accuracy level 2); extra
+  NSF sound chips other than VRC6/VRC7 are not read.
+- SID accuracy levels approximate the chip: the cutoff follows a 6581-like curve, resonance and filter type are fixed
+  per slot, pulse width and cutoff move at most once per step, and ring mod / sync use the partner's pitch rounded to
+  semitones. Volume changes, digis and 2SID / 3SID tunes are not read.
 
 ## Repository
 
 | Path | What |
 |---|---|
-| `python/` | the converter (`midi2g2.py`), readers (`nsf.py`, `sid.py`), chord and chain slots, the SID sound set (`sidvoice.py` + `sid_voice.json`), `g2lib.py` helpers, `verify.py` |
+| `python/` | the converter (`midi2g2.py`), readers (`nsf.py`, `sid.py`), chord and chain slots, the SID sound set (`sidvoice.py` + `sid_voice.json`), the SID accuracy lanes (`lanes.py`), `g2lib.py` helpers, `verify.py` |
 | `python/gui.py` | the browser page's server: `python python/gui.py` serves `gui/` and converts with `midi2g2.py` |
 | `gui/` | the browser page (`index.html`, `app.js`, the preview player `player.js`, and `api.js`, which asks `gui.py` to read and convert) |
 | `python/templates.json` | pre-built, verified patch templates with their sizes (`make_templates.py` regenerates them) |
-| `tests/` | public-domain test inputs, `cases.txt`, and `run_tests.py` (converts every case and checks it with `verify.py`) |
+| `tests/` | public-domain test inputs, `cases.txt`, and `run_tests.py` (converts every case and checks it with `verify.py`); `make_test_sid_full.py` builds the SID that uses drums, arpeggios, filter, PWM, ring mod and sync |
 | `examples/` | public-domain example files (Ode to Joy as MIDI, NSF, NSFe and SID) |
 | `screenshots/` | the screenshot shown above |
 

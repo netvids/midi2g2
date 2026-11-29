@@ -68,8 +68,9 @@ class Machine:
         else: fps = clock / (17095 if h['ntsc'] else 19656)         # one video frame
         self.clock, self.fps = clock, fps
 
-def frames(data, song):
-    """-> (per frame list of [per voice (freq, control, AD, SR, triggered)], fps, clock)."""
+def frames(data, song, regs=None):
+    """-> (per frame list of [per voice (freq, control, AD, SR, triggered)], fps, clock).
+    regs: a list that also receives, per frame, ([pulse width per voice], cutoff 0-2047, $D417, $D418) (accuracy 3-4)."""
     mc = Machine(data); mc.reset(song); m = mc.m
     out, gate = [], [0, 0, 0]
     if mc.play == 0: return out, mc.fps, mc.clock
@@ -82,6 +83,8 @@ def frames(data, song):
             if g and not gate[v]: trig[v] = True
             gate[v] = g
         out.append([(m[0xD400 + 7 * v] | m[0xD401 + 7 * v] << 8, m[0xD404 + 7 * v], m[0xD405 + 7 * v], m[0xD406 + 7 * v], trig[v]) for v in range(3)])
+        if regs is not None:
+            regs.append(([(m[0xD402 + 7 * v] | m[0xD403 + 7 * v] << 8) & 0xFFF for v in range(3)], (m[0xD415] & 7) | m[0xD416] << 3, m[0xD417], m[0xD418]))
     return out, mc.fps, mc.clock
 
 def extract(frs, fps, clock):
@@ -119,11 +122,90 @@ def extract(frs, fps, clock):
         notes[v] = reduce_fast(raw)
     return notes, waves
 
-def read_sid(data, song=None):
+# ---------------------------------------------------------------- accuracy 2+: what extract() leaves out (Python only)
+def sounding(frs, fps, clock, v):
+    """Per frame of voice v: (audible, frequency in Hz, control byte, triggered), with the same envelope model as
+    extract()."""
+    dt = 1000.0 / fps; level, phase, out = 0.0, 'r', []
+    for fr in frs:
+        freq, ctrl, ad, sr, trig = fr[v]
+        if trig: phase = 'a'
+        elif not ctrl & 1: phase = 'r'
+        if phase == 'a':
+            level += 255 * dt / ATTACK_MS[ad >> 4]
+            if level >= 255: level = 255.0; phase = 'd'
+        elif phase == 'd':
+            sus = (sr >> 4) * 17; level -= 255 * dt / DECAY_MS[ad & 15]
+            if level <= sus: level = float(sus)
+        else:
+            level -= 255 * dt / DECAY_MS[sr & 15]
+            if level < 0: level = 0.0
+        out.append((level > 6 and not ctrl & 0x08, freq * clock / 16777216, ctrl, trig))
+    return out
+
+def note_of(hz): return 69 + 12 * math.log2(hz / 440)
+
+def noise_hits(frs, fps, clock, v, attacks=None):
+    """Noise sounds of voice v as (start frame, end frame, note): what extract() skips as drums. A burst of noise of
+    3 frames or less that runs straight into a pitched note without a new attack is that note's attack, not a drum;
+    attacks (a dict) receives {first pitched frame: first noise frame} for those."""
+    snd = sounding(frs, fps, clock, v); hits, cur = [], None
+    for f, (on, hz, ctrl, trig) in enumerate(snd):
+        noisy = bool(on and ctrl & 0x80 and hz >= 16)
+        if cur and (not noisy or trig):
+            attack = on and ctrl & 0x70 and not ctrl & 0x80 and not trig and f - cur[0] <= 3
+            if not attack: hits.append((cur[0], f, cur[1]))
+            elif attacks is not None: attacks[f] = cur[0]
+            cur = None
+        if noisy and cur is None: cur = [f, int(math.floor(note_of(hz) + 0.5))]
+    if cur: hits.append((cur[0], len(snd), cur[1]))
+    return hits
+
+def hit_decay(frs, hits, v, fps):
+    """How long the noise hits sound, in ms (typical): the decay, or the gate time plus the release when the gate
+    closes first. Picks the drum sound."""
+    ds = sorted(min(DECAY_MS[frs[s][v][2] & 15], (e - s) * 1000 / fps + DECAY_MS[frs[s][v][3] & 15]) for s, e, n in hits)
+    return ds[len(ds) // 2]
+
+def extract_raw(frs, fps, clock, v):
+    """extract()'s raw notes of voice v, before reduce_fast(): [start, note, started by a trigger, end]."""
+    snd = sounding(frs, fps, clock, v); raw, cur = [], None
+    for f, (on, hz, ctrl, trig) in enumerate(snd):
+        if not (on and ctrl & 0x70 and hz >= 16):
+            if cur: raw.append(cur + [f]); cur = None
+            continue
+        nf = note_of(hz)
+        if cur is None: cur = [f, int(math.floor(nf + 0.5)), True]
+        elif trig and f - cur[0] >= 1: raw.append(cur + [f]); cur = [f, int(math.floor(nf + 0.5)), True]
+        elif abs(nf - cur[1]) > 0.7: raw.append(cur + [f]); cur = [f, int(math.floor(nf + 0.5)), False]
+    if cur: raw.append(cur + [len(frs)])
+    return raw
+
+def arp_groups(frs, fps, clock, v):
+    """Notes of voice v with frame-rate arpeggios kept as chords: (start frame, end frame, [pitches]). Same grouping as
+    nsf.reduce_fast(): a run of 2+ very short notes without a new attack whose pitches repeat is one chord."""
+    raw = extract_raw(frs, fps, clock, v); out, i, n = [], 0, len(raw)
+    while i < n:
+        s, note, tr, e = raw[i]; j = i
+        if e - s < 3:
+            while j + 1 < n and raw[j + 1][3] - raw[j + 1][0] < 3 and not raw[j + 1][2] and raw[j + 1][0] == raw[j][3]: j += 1
+        ps = [raw[k][1] for k in range(i, j + 1)]
+        out.append((s, raw[j][3], sorted(set(ps)) if j > i and len(set(ps)) < len(ps) else [ps[-1]]))
+        i = j + 1
+    return out
+
+def read_sid(data, song=None, accuracy=1):
+    """-> (tracks, bpm, info). accuracy 2+: extra tracks for noise drums and arpeggio chords (marked 'extra');
+    accuracy 3+: info['regs'] keeps the registers the lanes need (see lanes.py)."""
     h = header(data); song = h['start'] if song is None else song
     if not 1 <= song <= h['songs']: raise ValueError(f"This file has songs 1 to {h['songs']}.")
-    frs, fps, clock = frames(data, song - 1)
+    regs = [] if accuracy >= 3 else None
+    frs, fps, clock = frames(data, song - 1, regs)
     notes, waves = extract(frs, fps, clock)
+    if accuracy >= 2:                                      # a note starts where its noise attack starts
+        for v in range(3):
+            att = {}; noise_hits(frs, fps, clock, v, att)
+            if att: notes[v] = [(att.get(s, s), e, n) for s, e, n in notes[v]]
     loop_end = find_loop(notes, len(frs))
     if loop_end is not None: notes = [[(s, min(e, loop_end), n) for s, e, n in ns if s < loop_end] for ns in notes]
     onsets = sorted({s for ns in notes for s, e, n in ns}); t0 = onsets[0] if onsets else 0
@@ -140,6 +222,21 @@ def read_sid(data, song=None):
         if not ns: continue
         avg = sum(x[2] for x in ns) / len(ns); w = waves[v]
         sound = 7 if avg < 50 else (2 if w[2] >= w[1] and w[2] >= w[0] else 4 if w[1] >= w[0] else 0)   # pulse / saw / triangle
-        tracks.append(dict(name=f'Voice {v + 1}', notes=sorted(ns), program=None, sound=sound))
+        tracks.append(dict(name=f'Voice {v + 1}', notes=sorted(ns), program=None, sound=sound, voice=v))
     info = dict(h, song=song, frames=len(frs), loop_end=loop_end, fps=fps); del info['rom']
+    end = len(frs) if loop_end is None else loop_end
+    to_beats = lambda f: (f - t0) * 100 / beat
+    if accuracy >= 2:
+        for v in range(3):
+            hits = [(s, min(e, end), n) for s, e, n in noise_hits(frs, fps, clock, v) if s < end and 5 <= n <= 127]
+            if len(hits) >= 4:
+                tracks.append(dict(name=f'Voice {v + 1} drums', notes=[(to_beats(s), to_beats(max(s + 1, e)), n, 100, ()) for s, e, n in hits],
+                                   program=None, sound=None, voice=v, extra='drums', decay=hit_decay(frs, hits, v, fps)))
+        for v in range(3):
+            groups = [(s, min(e, end), ps) for s, e, ps in arp_groups(frs, fps, clock, v) if s < end]
+            if sum(len(ps) > 1 for s, e, ps in groups) >= 2:
+                ns = [(to_beats(s), to_beats(max(s + 1, e)), p, 100, ()) for s, e, ps in groups for p in ps if 5 <= p <= 127]
+                tracks.append(dict(name=f'Voice {v + 1} arp chords', notes=sorted(ns), program=None, sound=None, voice=v, extra='arp'))
+    if regs is not None:
+        info['regs'] = dict(frames=frs, regs=regs, t0=t0, beat=beat, fps=fps, clock=clock, end=end)
     return tracks, bpm, info

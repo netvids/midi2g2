@@ -4,6 +4,8 @@ const T = JSON.parse(document.getElementById('tpl').textContent);
 const $ = id => document.getElementById(id);
 const SLOT = ['A','B','C','D'], SLOTVAR = ['--red','--yellow','--blue','--green'];
 let soundSet = 'classic';
+const isSid = () => !!fileBytes && [0x50, 0x52].includes(fileBytes[0]) && fileBytes[1] === 0x53 && fileBytes[2] === 0x49 && fileBytes[3] === 0x44;   // PSID / RSID
+const accuracy = () => isSid() ? +$('acc').value : 1;
 let A = null, fileBytes = null, fileName = '', chainMode = false, parts = 3, assign = new Map(), soundByLine = new Map(), last = null, downloads;
 let playing = null;                                   // 'file' | 'sel' | 'slots' | 'row:<id>'
 let range = null, playBeat = null;                    // section [from, to) in beats (null = whole song); playhead position in beats
@@ -121,17 +123,29 @@ $('grid').addEventListener('change', update);
 $('sset').addEventListener('change', () => {                // a different set: sound numbers mean other sounds, so start fresh
   soundSet = $('sset').value; soundByLine = new Map(); if (A) render();
 });
-$('bends').addEventListener('change', async () => {      // re-read the file; keep slot and sound choices by line name
+function accuracyUi() {                                 // levels 3-4 drive the SID voice: no Classic set there
+  const hi = accuracy() >= 3, cl = $('sset').querySelector('option[value="classic"]');
+  cl.disabled = hi;
+  if (hi && soundSet !== 'sid') { soundSet = 'sid'; $('sset').value = 'sid'; soundByLine = new Map(); }
+  $('acc').disabled = !isSid();
+  $('accHelp').textContent = isSid() ? '2: the noise drums and arpeggios as their own items. 3: each slot follows the tune\u2019s waveform and pulse width per note and its filter 4 times per bar. 4: also filter and pulse-width sweeps every step, ring mod and sync. Higher levels add sequencers to the slots, so they fill up sooner: each performance holds fewer bars and a song may need more performances. Levels 3 and 4 add only what the tune uses, on the SID sound set.'
+                                     : 'For SID files only.';
+}
+$('acc').addEventListener('change', () => reread(true));   // other items to choose from: start from the defaults
+$('bends').addEventListener('change', () => reread(false));
+async function reread(fresh) {                           // re-read the file; keep slot and sound choices by line name
   if (!fileBytes) return;
   const keepSlot = new Map([...assign].map(([id, s]) => [A.lines[id].name, s]));
   const keepSnd = new Map([...soundByLine].map(([id, s]) => [A.lines[id].name, s]));
   M2GPlayer.stop(false);
-  try { A = await M2G.analyse(fileBytes, fileName, $('bends').value, A.nsf ? A.nsf.song : null); }
+  try { A = await M2G.analyse(fileBytes, fileName, $('bends').value, A.nsf ? A.nsf.song : null, accuracy()); }
   catch (err) { A = null; showError(err.message || String(err)); return; }
   assign = new Map(); soundByLine = new Map();
-  for (const l of A.lines) { if (keepSlot.has(l.name)) assign.set(l.id, keepSlot.get(l.name)); if (keepSnd.has(l.name)) soundByLine.set(l.id, keepSnd.get(l.name)); }
-  compact(); render();
-});
+  if (!fresh) for (const l of A.lines) { if (keepSlot.has(l.name)) assign.set(l.id, keepSlot.get(l.name)); if (keepSnd.has(l.name)) soundByLine.set(l.id, keepSnd.get(l.name)); }
+  if (!assign.size && chainMode) { const best = A.lines.filter(l => l.kind === 'line').sort((x, y) => y.notes.length - x.notes.length)[0]; if (best) assign.set(best.id, 0); }
+  else if (!assign.size) M2G.defaultPick(A.lines, parts).forEach((l, i) => assign.set(l.id, i));
+  accuracyUi(); compact(); render();
+}
 $('bpm').addEventListener('input', () => { update(); if (A) { const [f, t] = sectionBars(); setSection(f, t, false); } });
 
 function load(file) {
@@ -141,13 +155,13 @@ function load(file) {
 async function openSong(song) {
   M2GPlayer.stop(false);                                // stop any preview of the previous file BEFORE its data is replaced
   assign = new Map(); soundByLine = new Map(); range = null; last = null;
-  try { A = await M2G.analyse(fileBytes, fileName, $('bends').value, song); }
+  try { A = await M2G.analyse(fileBytes, fileName, $('bends').value, song, accuracy()); }
   catch (err) { A = null; showError(err.message || String(err)); return; }
   if (!A.lines.length && !A.nsf) { A = null; showError('No pitched notes found in this file (drum tracks on channel 10 are skipped).'); return; }
   if (chainMode) { const best = A.lines.filter(l => l.kind === 'line').sort((x, y) => y.notes.length - x.notes.length)[0]; if (best) assign.set(best.id, 0); }
   else M2G.defaultPick(A.lines, parts).forEach((l, i) => assign.set(l.id, i));
   $('bpm').value = Math.round(A.bpm * 10) / 10;
-  soundSet = A.nsf && A.nsf.chip === 'sid' ? 'sid' : 'classic'; $('sset').value = soundSet;
+  soundSet = A.nsf && A.nsf.chip === 'sid' ? 'sid' : 'classic'; $('sset').value = soundSet; accuracyUi();
   const n = A.nsf;
   $('fname').textContent = A.fileName + (n && n.title ? ` (${n.title})` : '');
   $('songField').classList.toggle('hidden', !n); $('bendField').classList.toggle('hidden', !!n);
@@ -163,7 +177,8 @@ async function openSong(song) {
         : n.loopEnd ? 'The song loops: one full pass was read.' : (n.times && n.times[n.song - 1] > 0) ? 'The song was read to the length stored in the file. Use the section to pick a part.' : 'No loop was found, so the first 4 minutes were read. Use the section to pick a part.') +
       (n.chip !== 'sid' && (n.chips & 3) ? ` Extra sound chip channels are read too (${['VRC6', 'VRC7'].filter((_, k) => n.chips & (1 << k)).join(', ')}).` : '') +
       (n.chip !== 'sid' && (n.chips & ~3) ? ` This file also uses ${['', '', 'FDS', 'MMC5', 'Namco 163', 'Sunsoft 5B'].filter((x, k) => x && n.chips & (1 << k)).join(', ') || 'another sound chip'}, whose channels are not read, so parts may be missing.` : '') +
-      (n.chip === 'sid' ? ' The tempo is estimated from the notes; noise drums are skipped and fast arpeggios become single notes.'
+      (n.chip === 'sid' ? (accuracy() >= 2 ? ' The tempo is estimated from the notes; noise drums and arpeggio chords are listed as their own items.'
+                                           : ' The tempo is estimated from the notes; noise drums are skipped and fast arpeggios become single notes (accuracy 2 and up keeps them).')
                         : ' The tempo is estimated from the notes; noise and sample drums are skipped.');
   }
   drop.classList.add('hidden'); $('work').classList.remove('hidden'); $('bar').classList.remove('hidden');
@@ -182,7 +197,7 @@ function chosenIds() { return [...assign].sort((a, b) => a[1] - b[1]).map(([id])
 function defaultSound(id) {
   const ids = chosenIds(), i = ids.indexOf(id), l = A.lines[id];
   const r = chainMode ? ((l.program == null && l.sound == null) ? (l.avg < 55 ? 7 : 0) : M2G.defaultSound(l, 0, 1)) : M2G.defaultSound(l, i, ids.length);
-  return soundSet === 'sid' && l.kind !== 'chords' ? T.sid_from_classic[r] : r;     // same choice, in the SID set
+  return soundSet === 'sid' && l.kind === 'line' ? T.sid_from_classic[r] : r;     // same choice, in the SID set
 }
 function soundOf(id) { return soundByLine.has(id) ? soundByLine.get(id) : defaultSound(id); }
 
@@ -197,10 +212,11 @@ function render() {
   const box = $('lines'); box.textContent = '';
   let tEnd = 0, pLo = 127, pHi = 0;
   for (const l of A.lines) for (const [s, e, n] of l.notes) { tEnd = Math.max(tEnd, e); pLo = Math.min(pLo, n); pHi = Math.max(pHi, n); }
-  const nChords = A.lines.filter(l => l.kind === 'chords').length;
-  $('linesHelp').textContent = `${A.lines.length - nChords} mono line${A.lines.length - nChords === 1 ? '' : 's'}` + (nChords ? ` and ${nChords} chord track${nChords > 1 ? 's' : ''}` : '') + ` found. ` + (chainMode ? 'Pick the one line to play across slots A to D.' : `Give up to ${parts} of them a slot.`) + (nChords ? ' A chord track plays its chords in one slot; its split lines are there too if you’d rather use single notes.' : '');
+  const nChords = A.lines.filter(l => l.kind === 'chords').length, nDrums = A.lines.filter(l => l.kind === 'drums').length, nMono = A.lines.length - nChords - nDrums;
+  $('linesHelp').textContent = [`${nMono} mono line${nMono === 1 ? '' : 's'}`, nDrums ? `${nDrums} noise drum line${nDrums > 1 ? 's' : ''}` : '', nChords ? `${nChords} chord track${nChords > 1 ? 's' : ''}` : '']
+    .filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1') + ` found. ` + (chainMode ? 'Pick the one line to play across slots A to D.' : `Give up to ${parts} of them a slot.`) + (nChords ? ' A chord track plays its chords in one slot; its split lines are there too if you’d rather use single notes.' : '');
   const mk = list => list.map((s, i) => `<option value="${i}">${i + 1} ${s}</option>`).join('');
-  const opts = mk(soundSet === 'sid' ? T.sounds_sid : T.sounds), chordOpts = mk(T.chord_sounds);
+  const opts = mk(soundSet === 'sid' ? T.sounds_sid : T.sounds), chordOpts = mk(T.chord_sounds), drumOpts = mk(T.drum_sounds);
   for (const l of A.lines) {
     const s = assign.get(l.id), on = s !== undefined;
     const row = document.createElement('div'); row.className = 'line' + (on ? ' on' : '');
@@ -224,11 +240,11 @@ function render() {
     pb.addEventListener('click', () => playRow(l));
     const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = l.name; head.append(pb, nm);
     const sub = document.createElement('div'); sub.className = 'sub';
-    sub.textContent = (l.program != null ? M2G.GM_NAMES[l.program] + ' · ' : '') + (l.kind === 'chords' ? 'Chords: ' : '') + `${l.notes.length} notes, ${noteName(Math.min(...l.notes.map(x => x[2])))} to ${noteName(Math.max(...l.notes.map(x => x[2])))}`;
+    sub.textContent = (l.program != null ? M2G.GM_NAMES[l.program] + ' · ' : '') + (l.kind === 'chords' ? 'Chords: ' : l.kind === 'drums' ? 'Noise drums: ' : '') + `${l.notes.length} ${l.kind === 'drums' ? 'hits' : 'notes'}, ${noteName(Math.min(...l.notes.map(x => x[2])))} to ${noteName(Math.max(...l.notes.map(x => x[2])))}`;
     const cv = document.createElement('canvas'); cv.className = 'roll';
     meta.append(head, sub, cv); row.dataset.id = l.id;
     const sd = document.createElement('div'); sd.className = 'snd';
-    const sel = document.createElement('select'); sel.innerHTML = l.kind === 'chords' ? chordOpts : opts; sel.disabled = !on; sel.value = soundOf(l.id);
+    const sel = document.createElement('select'); sel.innerHTML = l.kind === 'chords' ? chordOpts : l.kind === 'drums' ? drumOpts : opts; sel.disabled = !on; sel.value = soundOf(l.id);
     sel.setAttribute('aria-label', 'Starting sound for ' + l.name);
     sel.addEventListener('change', () => { soundByLine.set(l.id, +sel.value); update(); });
     sd.appendChild(sel);
@@ -277,6 +293,7 @@ function showResult(r, ids) {
       ? `<p>${r.nbars} bars of 16 steps, played through ${r.used.map(n => 'ABCD'.slice(0, n).split('').join('→')).join(', then ')}${r.nperf > 1 ? ` (${r.nperf} performances)` : ''}, up to ${T.chain_capacity} bars per slot.</p>`
       : `<p>${r.nbars} bars of 16 steps${r.nperf > 1 ? `, split into ${r.nperf} performances of up to ${r.perPerf} bars` : ''}.</p>`) +
     r.report.filter(x => x.includes(' chords, one step')).map(x => `<p>${esc(x.replace(/ \(starts.*$/, ''))}.</p>`).join('') +
+    r.report.filter(x => x.includes('follows the tune')).map(x => `<p>${esc(x.replace(/: \d+ notes; /, ': '))}.</p>`).join('') +
     (left ? `<p>${left} item${left > 1 ? 's' : ''} without a slot won’t be played.</p>` : '') +
     r.report.filter(x => x.includes('merged')).map(x => `<p class="warn">${esc(x)}: notes closer than one grid step. A finer grid keeps them.</p>`).join('') +
     r.warnings.map(w => `<p class="warn">${esc(w)}</p>`).join('');
