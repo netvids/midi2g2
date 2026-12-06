@@ -226,12 +226,13 @@ to the one before:
 Higher levels add sequencers to the slots, so they fill up sooner: each performance holds fewer bars, and a song may
 need more performances. At level 3 or 4 each slot also gets its own **Accuracy** menu (or `--slot-accuracy 4,1,3`)
 to lower its level to 3 or to notes only: a slot that doesn't need the lanes then leaves room for more bars. Levels 3 and 4 only add what the tune actually uses (a tune with no filter gets no filter
-lane), and they use the SID sound set. In 1-track mode the slots follow the notes only. The page's preview plays the
+lane), and they use the SID sound set. In 1-track mode (chained A→B→C→D) every slot carries the lanes of its own bars, so each slot holds fewer bars
+(about 21 at level 3, 12 at level 4, instead of 25) and long tunes need more performances. The page's preview plays the
 notes, not the lanes. Not tested on the hardware yet: please report how it sounds.
 
 ## Limits
 
-- About 31 bars of 16 steps per melody slot with the Classic set, 27 with the SID set (29 / 25 per chained slot);
+- About 31 bars of 16 steps per melody slot with the Classic set, 27 with the SID set (29 / 25 per chained slot, fewer with SID accuracy 3–4);
   longer pieces split into numbered performances.
 - Performance files are kept under 64 KB (the G2 editor refuses bigger ones).
 - Note pitches never travel between areas or slots; only short start pulses do.

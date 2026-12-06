@@ -18,6 +18,8 @@ Lanes only appear when the tune uses what they carry, so a level costs only what
 Per-note lanes advance on each note's trigger (delayed 2.5 ms so the step is taken after the restart), so their
 length follows the number of notes; per-step and 4-per-bar lanes follow the clock like the note sequencers.
 All lanes are 16-step SeqLev / SeqNote chains: 3 module outputs each, the unit of the area budgets.
+Chain mode (chainslots.py) uses the same lanes per chain slot; there the cutoff lane runs at step rate (each 4-per-bar
+value held for 4 steps) on a delayed copy of the step clock, restarted by the bus pulse like the note sequencers.
 The web page has a matching port of this file that writes identical patches."""
 import math
 from g2lib import *
@@ -145,23 +147,24 @@ def _trig_values(L, key, b0, b1):
     if not vals: return []
     return ([vals[-1]] + vals[:-1]) if L['loop'] else ([vals[0]] + vals)
 
-def lane_parts(L, b0, b1):
+def lane_parts(L, b0, b1, chain=False):
     """-> (voice-area lanes, FX-area lanes) for bars b0..b1: lists of (name, kind, values, clock) with clock 'trig',
-    'step' or 'quarter' and kind 'lev' or 'note'."""
+    'step' or 'quarter' and kind 'lev' or 'note'. chain: a chain slot (the 4-per-bar cutoff becomes a step lane)."""
     v, fx = [], []
     if L['wave'] == 'lane':
         v.append(('Wave', 'lev', _trig_values(dict(L, wv=[wave_raw(k) for k in L['waves']]), 'wv', b0, b1), 'trig'))
     if L['pw'] == 'note': v.append(('PW', 'lev', _trig_values(L, 'pw_note', b0, b1), 'trig'))
     elif L['pw'] == 'step': v.append(('PW', 'lev', L['pw_step'][16 * b0:16 * b1], 'step'))
     if L['ring']: v.append(('Partner', 'note', L['partner_step'][16 * b0:16 * b1], 'step'))
-    if L['filtered'] and L['cut'] == 'quarter': fx.append(('Cutoff', 'lev', L['cut_q'][4 * b0:4 * b1], 'quarter'))
+    if L['filtered'] and L['cut'] == 'quarter' and chain: fx.append(('Cutoff', 'lev', [x for x in L['cut_q'][4 * b0:4 * b1] for _ in range(QUARTER)], 'step'))
+    elif L['filtered'] and L['cut'] == 'quarter': fx.append(('Cutoff', 'lev', L['cut_q'][4 * b0:4 * b1], 'quarter'))
     elif L['filtered'] and L['cut'] == 'step': fx.append(('Cutoff', 'lev', L['cut_step'][16 * b0:16 * b1], 'step'))
     return [x for x in v if x[2]], [x for x in fx if x[2]]
 
 def seqs(n): return -(-n // 16)
-def cost(L, b0, b1):
+def cost(L, b0, b1, chain=False):
     """-> (extra voice-area outputs, FX-area outputs, extra sequencers) of the lanes for bars b0..b1."""
-    v, fx = lane_parts(L, b0, b1)
+    v, fx = lane_parts(L, b0, b1, chain)
     nv = sum(seqs(len(x[2])) for x in v); nfx = sum(seqs(len(x[2])) for x in fx)
     return 3 * nv, 3 * nfx, nv + nfx
 
@@ -173,8 +176,10 @@ def synth_opts(L):
                 fx_clock=L['filtered'] and L.get('cut') in ('quarter', 'step'), trig_clock=L['wave'] == 'lane' or L['pw'] == 'note')
 
 # ---------------------------------------------------------------- building
-def chain_lane(A, col0, name, kind, values, clk, start, loop):
-    """A chain of 16-step sequencers holding `values` (raw), clocked by `clk`, restarted by `start`. -> last module."""
+def chain_lane(A, col0, name, kind, values, clk, start, loop, park=None, park_first=False):
+    """A chain of 16-step sequencers holding `values` (raw), clocked by `clk`, restarted by `start`. -> last module.
+    park: what parks the later sequencers (default `start`); park_first: park the first one too (chain slots B-D)."""
+    park = start if park is None else park
     out_name = 'Val' if kind == 'lev' else 'Note'; typ = 'SeqLev' if kind == 'lev' else 'SeqNote'
     mods = []
     for k in range(seqs(len(values))):
@@ -187,31 +192,48 @@ def chain_lane(A, col0, name, kind, values, clk, start, loop):
         setp(s.params.Loop, 0); setp(s.params.Length, len(part) - 1); setp(s.params.TG, 0)
         if kind == 'lev': setp(s.params.BipUni, 0)
         con(A, clk, s.inputs.Clk, YEL)
-        if k == 0: con(A, start, s.inputs.Rst, YEL)
+        if k == 0:
+            con(A, start, s.inputs.Rst, YEL)
+            if park_first: con(A, park, s.inputs.Park, YEL)
         else:
             p = mods[-1]; con(A, p.outputs.Link, s.inputs.Rst, YEL)
             con(A, getattr(p.outputs, out_name), getattr(s.inputs, out_name), BLUE)
-            con(A, start, s.inputs.Park, YEL)
+            con(A, park, s.inputs.Park, YEL)
         mods.append(s)
     if loop and mods: con(A, mods[-1].outputs.Link, mods[0].inputs.Loop, YEL)
     return mods[-1], -(-len(mods) // 12)
 
-def build(P, sy, L, b0, b1, step, start, trig, col0, div):
-    """Adds the lanes of bars b0..b1 to a melody slot built by midi2g2.part_patch (SID voice built with synth_opts(L))."""
+def build(P, sy, L, b0, b1, step, start, trig, col0, div, chain=None):
+    """Adds the lanes of bars b0..b1 to a melody slot built by midi2g2.part_patch (SID voice built with synth_opts(L)).
+    chain (chainslots.chain_slot): dict(role, park = the clock start, delay = Clock Offset time, link = (bus, side)):
+    lanes are parked by the clock start and restarted by `start` (the bus pulse for B-D); the FX cutoff lane gets a
+    step clock delayed like the slot's and its own copy of the bus pulse."""
     V, FX = P.voice, P.fx
-    vl, fl = lane_parts(L, b0, b1)
+    vl, fl = lane_parts(L, b0, b1, chain is not None)
+    park, pfirst = (chain['park'], chain['role'] != 'A') if chain else (None, False)
     tclk = None
     if any(c == 'trig' for *_, c in vl):
         d = Stack(V, col0).add('Delay', 'Note Clock', color=MC.yellow1)
         setp(d.params.Time, 45); setp(d.params.Range, 0); d.modes[0].value = 2               # 2.5 ms after the trigger
         con(V, trig, d.inputs.In, YEL); tclk = d.outputs.Out; col0 += 1
     for name, kind, vals, c in vl:
-        last, used = chain_lane(V, col0, name, kind, vals, tclk if c == 'trig' else step, start, L['loop']); col0 += used
+        last, used = chain_lane(V, col0, name, kind, vals, tclk if c == 'trig' else step, start, L['loop'], park, pfirst); col0 += used
         if name == 'Wave':
             for t in sy['wave_ctrl']: con(V, last.outputs.Val, t, BLUE)
         elif name == 'PW': con(V, last.outputs.Val, sy['pw_in'], BLUE)
         elif name == 'Partner': con(V, last.outputs.Note, sy['partner_pitch'], BLUE)
-    if fl:
+    if fl and chain:
+        import midi2g2 as M
+        c = Stack(FX, 3); c.label('LANE CLOCK')
+        name, kind, vals, rate = fl[0]
+        clk, st, fstep = M.clock(c, FX, 'Lane Clock', div)
+        d = c.add('Delay', 'Lane Offset', color=MC.yellow1); setp(d.params.Time, chain['delay']); setp(d.params.Range, 0); d.modes[0].value = 2
+        lin = c.add('2-In', 'Lane Start'); setp(lin.params.Source, chain['link'][0]); setp(lin.params.Active, 1); setp(lin.params.Pad, 2)
+        con(FX, fstep, d.inputs.In, YEL)
+        go = st.outputs.Out if chain['role'] == 'A' else getattr(lin.outputs, chain['link'][1])
+        last, used = chain_lane(FX, 4, name, kind, vals, d.outputs.Out, go, False, st.outputs.Out, chain['role'] != 'A')
+        con(FX, last.outputs.Val, sy['cut_in'], BLUE)
+    elif fl:
         import midi2g2 as M
         c = Stack(FX, 3); c.label('LANE CLOCK')
         name, kind, vals, rate = fl[0]

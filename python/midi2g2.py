@@ -616,12 +616,21 @@ def plan_chain(S, line, grid, section, bpm, pick_sound, sset='classic'):
     spb = choose_grid([line], grid)
     g2bpm, div, note = clock_plan(bpm, spb)
     end = (section[1] - section[0]) if section else max(x[1] for x in line['notes']); total = int(math.ceil(end * spb / 16)) * 16
-    st, dr = to_steps(line, spb, total); nbars = total // 16; cap = CS.chain_capacity(sset=sset); per_perf = 4 * cap
-    nperf = math.ceil(nbars / per_perf)
-    sound = pick_sound(line)
-    used = [math.ceil((min(nbars, (pi + 1) * per_perf) - pi * per_perf) / cap) for pi in range(nperf)]
-    secs = total / spb * 60 / bpm
+    st, dr = to_steps(line, spb, total); nbars = total // 16
     report = [f"{line['name']}: {len(line['notes'])} notes" + (f', {dr} merged by quantizing' if dr else '')]
+    acc, L, slots = S.get('accuracy', 1), None, None
+    if acc >= 3 and sset == 'sid' and S.get('regs') and line.get('voice') is not None:
+        import lanes as LN
+        L = LN.analyse(S['regs'], line['voice'], st, spb, section[0] if section else 0, acc, False)
+    if L:
+        slots = CS.lane_slots(L, nbars, S['short']); report[0] += '; ' + LN.describe(L)
+        nperf = len(slots); used = [len(p) for p in slots]
+        cap = max(c1 - c0 for p in slots for c0, c1 in p); per_perf = max(p[-1][1] - p[0][0] for p in slots)
+    else:
+        cap = CS.chain_capacity(sset=sset); per_perf = 4 * cap; nperf = math.ceil(nbars / per_perf)
+        used = [math.ceil((min(nbars, (pi + 1) * per_perf) - pi * per_perf) / cap) for pi in range(nperf)]
+    sound = pick_sound(line)
+    secs = total / spb * 60 / bpm
     summary = [f"Source: {S['source']}", f'Tempo {bpm:.1f} BPM, grid {GRID_NAMES[spb]} -> G2 master clock {g2bpm} BPM (step clock = 1/96 divided by {div})',
                f'Length {nbars} x 16 steps, {int(secs // 60)}:{int(secs % 60):02d}; {nperf} performance(s), one track chained over '
                + ', '.join(str(u) for u in used) + f' slot(s), up to {cap} x 16 steps per slot',
@@ -630,10 +639,13 @@ def plan_chain(S, line, grid, section, bpm, pick_sound, sset='classic'):
     if SY.is_synth(sset):
         summary.append(f'Sound set: your {set_label(sset)} V2 voice on every chain slot. ' + SYNTH_NOTE)
         if max(used) >= 3: summary.append(DSP_WARN.format(n=max(used)))
-    if S.get('accuracy', 1) >= 3: summary.append('Chain mode follows the notes only: the accuracy 3-4 lanes need part slots.')
+    if L: summary.append('Bars per chain slot: ' + '; '.join(', '.join(f'{CS.ROLES[i]} {c1 - c0}' for i, (c0, c1) in enumerate(p)) for p in slots)
+                         + ' x 16 steps (the accuracy lanes take room, so each slot holds fewer bars).')
+    elif acc >= 3: summary.append('Accuracy 3-4: the chained track is not a SID voice line, so it follows the notes only.')
     others = [l for l in S['lines'] if l is not src and l['kind'] == 'line']
     if others: summary.append('Not included: ' + ', '.join(f"{l['name']} ({len(l['notes'])} notes)" for l in others))
     return dict(chain=True, name=S['name'], short=S['short'], st=st, cap=cap, sound=sound, sset=sset, used=used, roles=[sound], nperf=nperf,
+                lanes=L, slots=slots, accuracy=acc,
                 per_perf=per_perf, nbars=nbars, spb=spb, g2bpm=g2bpm, div=div, note=note, secs=secs, report=report, summary=summary,
                 preview=dict(bpm=bpm, spb=spb, parts=[dict(kind='line', steps=st, avg=line['avg'])]))
 
@@ -691,18 +703,23 @@ def _write_chain(P, outdir):
     name, short, nperf, cap, per_perf, st = P['name'], P['short'], P['nperf'], P['cap'], P['per_perf'], P['st']
     rest = [(REST, 0)] * 16
     files = []
+    L = P.get('lanes')
     for pi in range(nperf):
         b0, b1 = pi * per_perf, min(P['nbars'], (pi + 1) * per_perf)
         tag = f' {pi + 1}of{nperf}' if nperf > 1 else ''
         slots, gk = [], []
         for si in range(P['used'][pi]):
-            c0 = b0 + si * cap; c1 = min(b1, c0 + cap)
-            bars = [st[16 * b:16 * b + 16] for b in range(c0, c1)] + [rest] * (cap - (c1 - c0))
-            pf, sy = CS.chain_slot(CS.ROLES[si], bars, P['sound'], f'{outdir}/{name}{tag} {CS.ROLES[si]}.pch2', P['div'], P['sset'])
+            if L: c0, c1 = P['slots'][pi][si]; bars = [st[16 * b:16 * b + 16] for b in range(c0, c1)]        # lanes: no padding
+            else:
+                c0 = b0 + si * cap; c1 = min(b1, c0 + cap)
+                bars = [st[16 * b:16 * b + 16] for b in range(c0, c1)] + [rest] * (cap - (c1 - c0))
+            pf, sy = CS.chain_slot(CS.ROLES[si], bars, P['sound'], f'{outdir}/{name}{tag} {CS.ROLES[si]}.pch2', P['div'], P['sset'],
+                                   lanes=L, lrange=(c0, c1))
             slots.append(dict(name=f'{short} {CS.ROLES[si]}', patch=pf, enabled=1, keyboard=0))
             gk += slot_global_knobs(pf, sy, si)
         while len(slots) < 4: slots.append(dict(name='Free', patch=free_patch(f'{outdir}/Free.pch2'), enabled=0, keyboard=0))
         pp = f'{outdir}/{name}{tag}.prf2'; write_prf2(pp, slots, bpm=P['g2bpm'], global_knobs=gk); files.append(pp)
+        if os.path.getsize(pp) > 65535: raise RuntimeError(f'{os.path.basename(pp)} came out over 64 KB: please report this file.')
     return files
 
 
