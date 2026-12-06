@@ -6,7 +6,8 @@ Level 3 (per note and 4 times per bar):
   - filter cutoff 4 times per bar, from a lane in the FX area that has its own copy of the master clock;
   - resonance, filter type (low / band / high pass) and whether the voice goes through the filter: the tune's
     most-used setting, fixed;
-  - noise attacks: when most notes start with a short burst of noise, every note does.
+  - noise attacks: when most notes start with a short burst of noise, every note does;
+  - the amp envelope: the ADSR the voice uses most at its note starts, as G2 envelope times (all 8 variations).
 Level 4 adds:
   - cutoff every step when it moves faster than 4 times per bar (smooth sweeps), pulse width every step when it
     moves inside notes (PWM);
@@ -20,11 +21,17 @@ All lanes are 16-step SeqLev / SeqNote chains: 3 module outputs each, the unit o
 The web page has a matching port of this file that writes identical patches."""
 import math
 from g2lib import *
+from sid import ATTACK_MS, DECAY_MS
 
 LEVELS = [(1, 'Standard'), (2, 'Arpeggio chords'), (3, 'Filter, waveform and pulse width'), (4, 'Sweeps, ring mod and sync')]
 W_TRI, W_SAW, W_PULSE, W_MIXED, W_NOISE, W_RING, W_SSAW, W_SPULSE = range(8)       # Mux8-1 inputs 1-8
 WAVE_NAMES = ('triangle', 'saw', 'pulse', 'mixed', 'noise', 'ring-mod triangle', 'synced saw', 'synced pulse')
 REST = 0
+ENV_A = [8, 17, 22, 25, 29, 32, 34, 36, 38, 47, 55, 61, 64, 79, 87, 95]          # EnvADSR values for sid.ATTACK_MS (g2lib.env_time)
+ENV_D = [15, 25, 31, 35, 39, 43, 45, 47, 49, 60, 69, 76, 79, 97, 106, 114]       # ... for sid.DECAY_MS (decay and release)
+def env_raw(ad, sr):
+    """SID attack/decay and sustain/release registers -> (Attack, Decay, Sustain, Release) of a G2 EnvADSR."""
+    return (ENV_A[ad >> 4], ENV_D[ad & 15], int(round((sr >> 4) * 127 / 15)), ENV_D[sr & 15])
 QUARTER = 4                                     # slow lanes: one value every 4 grid steps (4 per bar)
 
 def wave_class(ctrl, ring_ok):
@@ -74,6 +81,8 @@ def analyse(R, v, steps, spb, sec0, level, loop=True):
     waves = full if ring else [wave_class(sample(pf), False) for i, pf, nz in notes]
     L = dict(voice=v, partner=p, trigs=trigs, loop=loop, ring=ring, waves=waves, level=level)
     L['wave'] = 'lane' if len(set(waves)) > 1 else waves[0]
+    e = mode(F[pf][v][2] << 8 | F[pf][v][3] for i, pf, nz in notes)               # the ADSR used most at the note starts
+    L['adsr'] = (e >> 8, e & 255)
     # pulse width
     pulse = any(k in (W_PULSE, W_MIXED, W_SPULSE) for k in waves)
     L['pw'] = None
@@ -122,6 +131,8 @@ def describe(L):
         out.append({'quarter': 'filter cutoff 4x per bar', 'step': 'filter cutoff every step'}.get(L['cut'], 'the tune\'s filter cutoff')
                    + ', ' + '/'.join(n for n, on in zip(('low', 'band', 'high'), L['modes']) if on) + ' pass')
     else: out.append('no filter')
+    ad, sr = L['adsr']
+    out.append(f"the tune's envelope (A {ATTACK_MS[ad >> 4]} ms, D {DECAY_MS[ad & 15]} ms, S {sr >> 4}/15, R {DECAY_MS[sr & 15]} ms)")
     if L['attack']: out.append(f"noise attacks ({L['attack']} ms)")
     if L['ring']: out.append(f"ring mod / sync from voice {L['partner'] + 1}")
     return 'follows the tune: ' + ', '.join(out)
@@ -158,7 +169,7 @@ def synth_opts(L):
     """The SID voice changes a lane plan needs (sidvoice.sid_synth opts)."""
     return dict(wave='lane' if L['wave'] == 'lane' else L['wave'], ring=L['ring'], pw=('lane' if L['pw'] in ('note', 'step') else L['pw']),
                 filtered=L['filtered'], res=L.get('res'), modes=L.get('modes'),
-                cut=('lane' if L.get('cut') in ('quarter', 'step') else L.get('cut')), attack=L['attack'],
+                cut=('lane' if L.get('cut') in ('quarter', 'step') else L.get('cut')), attack=L['attack'], adsr=env_raw(*L['adsr']),
                 fx_clock=L['filtered'] and L.get('cut') in ('quarter', 'step'), trig_clock=L['wave'] == 'lane' or L['pw'] == 'note')
 
 # ---------------------------------------------------------------- building

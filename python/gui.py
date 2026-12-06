@@ -16,8 +16,11 @@ from gm import GM_NAMES
 
 _T = json.load(open(os.path.join(HERE, 'templates.json'), encoding='utf-8'))
 import sidvoice
+import synths as SY
 META = dict(sounds=_T['sounds'], sounds_sid=_T['sounds_sid'], sid_from_classic=_T['sid_from_classic'], chord_sounds=_T['chord_sounds'],
-            chain_capacity=_T['chain_capacity'], gm=GM_NAMES)
+            chain_capacity=_T['chain_capacity'], gm=GM_NAMES,
+            synths=[dict(value=k, name=v['name'], sounds=v['sounds'], from_classic=[SY.from_classic(k, c) for c in range(8)])
+                    for k, v in SY.available().items()])           # your V2 synths (synths.py), read when the page starts
 LOCK = threading.Lock()                       # g2ools builds patches in module-level state: one conversion at a time
 SONGS = {}                                    # token -> dict(S, path, warnings); the last few files read
 TMP = tempfile.mkdtemp(prefix='midi2g2-gui-')
@@ -63,13 +66,13 @@ def make_plan(req):
     sec = o.get('range')
     P = M.plan(song['S'], pick=o.get('pick') or None, parts=o.get('parts') or 3, grid=o.get('grid') or None,
                sounds=o.get('sound'), chain=bool(o.get('chain')), section=tuple(sec) if sec else None, bpm=o.get('bpm') or None,
-               sset=o.get('sset') or None)
+               sset=o.get('sset') or None, accs=o.get('acc') or None)
     return song, P
 
 def convert(req):
     song, P = make_plan(req)
     return dict(secs=P['secs'], spb=P['spb'], g2bpm=P['g2bpm'], nbars=P['nbars'], nperf=P['nperf'], perPerf=P['per_perf'],
-                used=P.get('used'), chain=P['chain'], report=P['report'], summary=P['summary'],
+                used=P.get('used'), cap=P.get('cap'), chain=P['chain'], report=P['report'], summary=P['summary'],
                 warnings=song['warnings'] + ([P['note']] if P['note'] else []), preview=P['preview'])
 
 def save(req):

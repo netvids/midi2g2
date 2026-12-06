@@ -7,6 +7,7 @@ let soundSet = 'classic';
 const isSid = () => !!fileBytes && [0x50, 0x52].includes(fileBytes[0]) && fileBytes[1] === 0x53 && fileBytes[2] === 0x49 && fileBytes[3] === 0x44;   // PSID / RSID
 const accuracy = () => isSid() ? +$('acc').value : 1;
 let A = null, fileBytes = null, fileName = '', chainMode = false, parts = 3, assign = new Map(), soundByLine = new Map(), last = null, downloads;
+let accByLine = new Map();                            // SID levels 3-4: accuracy per slot, line id -> 1 (notes only), 3 or 4
 let playing = null;                                   // 'file' | 'sel' | 'slots' | 'row:<id>'
 let range = null, playBeat = null;                    // section [from, to) in beats (null = whole song); playhead position in beats
 const ICON_PLAY = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>';
@@ -120,15 +121,29 @@ document.querySelectorAll('#mode button').forEach(b => b.addEventListener('click
   if (A) { compact(); render(); }
 }));
 $('grid').addEventListener('change', update);
+const SYN = new Map((T.synths || []).map(s => [s.value, s]));   // your V2 synths: more sound sets
+if (SYN.size) {
+  const g = document.createElement('optgroup'); g.label = 'Your synths (V2)';
+  for (const s of SYN.values()) { const o = document.createElement('option'); o.value = s.value; o.textContent = s.name; g.appendChild(o); }
+  $('sset').appendChild(g);
+}
+function ssetHelp() {
+  const s = SYN.get(soundSet);
+  $('ssetHelp').textContent = s
+    ? `${s.name}: your V2 voice patch, one mono voice per slot. The 8 variations are its 8 sounds and its knob pages stay; the sequencers play it instead of the keyboard. A synth slot needs about one G2 DSP for the voice (plus its effects), so 2 synth slots fit best; each performance holds fewer bars. Chord slots keep the classic chord sounds.`
+    : soundSet === 'sid' ? 'SID: a C64-style voice (triangle, saw, pulse with PWM, mixed, noise) through a 6581-style filter. SID files start on it. Chord slots keep the classic chord sounds.'
+    : 'MIDI (classic): the converter\u2019s own two-oscillator synth. MIDI and NSF files start on it. Chord slots keep the classic chord sounds.';
+}
 $('sset').addEventListener('change', () => {                // a different set: sound numbers mean other sounds, so start fresh
-  soundSet = $('sset').value; soundByLine = new Map(); if (A) render();
+  soundSet = $('sset').value; soundByLine = new Map(); ssetHelp(); if (A) render();
 });
-function accuracyUi() {                                 // levels 3-4 drive the SID voice: no Classic set there
-  const hi = accuracy() >= 3, cl = $('sset').querySelector('option[value="classic"]');
-  cl.disabled = hi;
+function accuracyUi() {                                 // levels 3-4 drive the SID voice: no other set there
+  const hi = accuracy() >= 3;
+  for (const o of $('sset').querySelectorAll('option')) if (o.value !== 'sid') o.disabled = hi;
   if (hi && soundSet !== 'sid') { soundSet = 'sid'; $('sset').value = 'sid'; soundByLine = new Map(); }
+  ssetHelp();
   $('accField').classList.toggle('hidden', !isSid());       // SID files only: MIDI and NSF convert as before
-  $('accHelp').textContent = isSid() ? '2: fast arpeggios as real chords in a chord slot (noise drums are skipped, like MIDI drums). 3: each slot follows the tune\u2019s waveform and pulse width per note and its filter 4 times per bar. 4: also filter and pulse-width sweeps every step, ring mod and sync. Higher levels add sequencers to the slots, so they fill up sooner: each performance holds fewer bars and a song may need more performances. Levels 3 and 4 add only what the tune uses, on the SID sound set.'
+  $('accHelp').textContent = isSid() ? '2: fast arpeggios as real chords in a chord slot (noise drums are skipped, like MIDI drums). 3: each slot follows the tune\u2019s waveform and pulse width per note and its filter 4 times per bar. 4: also filter and pulse-width sweeps every step, ring mod and sync. Higher levels add sequencers to the slots, so they fill up sooner: each performance holds fewer bars and a song may need more performances. Levels 3 and 4 add only what the tune uses (its envelope too), on the SID sound set; each slot then has its own Accuracy menu to lower its level and save room.'
                                      : 'For SID files only.';
 }
 $('acc').addEventListener('change', () => reread(true));   // other items to choose from: start from the defaults
@@ -154,7 +169,7 @@ function load(file) {
 // read the loaded file (for an NSF: the given song, null = its starting song) and start with a fresh selection
 async function openSong(song) {
   M2GPlayer.stop(false);                                // stop any preview of the previous file BEFORE its data is replaced
-  assign = new Map(); soundByLine = new Map(); range = null; last = null;
+  assign = new Map(); soundByLine = new Map(); accByLine = new Map(); range = null; last = null;
   try { A = await M2G.analyse(fileBytes, fileName, $('bends').value, song, accuracy()); }
   catch (err) { A = null; showError(err.message || String(err)); return; }
   if (!A.lines.length && !A.nsf) { A = null; showError('No pitched notes found in this file (drum tracks on channel 10 are skipped).'); return; }
@@ -197,9 +212,11 @@ function chosenIds() { return [...assign].sort((a, b) => a[1] - b[1]).map(([id])
 function defaultSound(id) {
   const ids = chosenIds(), i = ids.indexOf(id), l = A.lines[id];
   const r = chainMode ? ((l.program == null && l.sound == null) ? (l.avg < 55 ? 7 : 0) : M2G.defaultSound(l, 0, 1)) : M2G.defaultSound(l, i, ids.length);
-  return soundSet === 'sid' && l.kind === 'line' ? T.sid_from_classic[r] : r;     // same choice, in the SID set
+  if (l.kind !== 'line') return r;
+  return soundSet === 'sid' ? T.sid_from_classic[r] : SYN.has(soundSet) ? SYN.get(soundSet).from_classic[r] : r;   // same choice, in the set
 }
 function soundOf(id) { return soundByLine.has(id) ? soundByLine.get(id) : defaultSound(id); }
+function accOf(id) { return Math.min(accuracy(), accByLine.has(id) ? accByLine.get(id) : accuracy()); }
 
 function setSlot(id, s) {
   const cur = assign.get(id);
@@ -215,7 +232,7 @@ function render() {
   const nChords = A.lines.filter(l => l.kind === 'chords').length;
   $('linesHelp').textContent = `${A.lines.length - nChords} mono line${A.lines.length - nChords === 1 ? '' : 's'}` + (nChords ? ` and ${nChords} chord track${nChords > 1 ? 's' : ''}` : '') + ` found. ` + (chainMode ? 'Pick the one line to play across slots A to D.' : `Give up to ${parts} of them a slot.`) + (nChords ? ' A chord track plays its chords in one slot; its split lines are there too if you’d rather use single notes.' : '');
   const mk = list => list.map((s, i) => `<option value="${i}">${i + 1} ${s}</option>`).join('');
-  const opts = mk(soundSet === 'sid' ? T.sounds_sid : T.sounds), chordOpts = mk(T.chord_sounds);
+  const opts = mk(soundSet === 'sid' ? T.sounds_sid : SYN.has(soundSet) ? SYN.get(soundSet).sounds : T.sounds), chordOpts = mk(T.chord_sounds);
   for (const l of A.lines) {
     const s = assign.get(l.id), on = s !== undefined;
     const row = document.createElement('div'); row.className = 'line' + (on ? ' on' : '');
@@ -247,6 +264,14 @@ function render() {
     sel.setAttribute('aria-label', 'Starting sound for ' + l.name);
     sel.addEventListener('change', () => { soundByLine.set(l.id, +sel.value); update(); });
     sd.appendChild(sel);
+    if (isSid() && accuracy() >= 3 && !chainMode && l.kind === 'line') {      // this slot's own level: lower it to save room
+      const as = document.createElement('select'); as.className = 'accsel';
+      as.innerHTML = '<option value="1">Notes only</option><option value="3">Accuracy 3</option>' + (accuracy() >= 4 ? '<option value="4">Accuracy 4</option>' : '');
+      as.disabled = !on; as.value = accOf(l.id); as.title = 'Accuracy for this slot: a lower level adds fewer sequencers, so each performance holds more bars';
+      as.setAttribute('aria-label', 'Accuracy for ' + l.name);
+      as.addEventListener('change', () => { accByLine.set(l.id, +as.value); update(); });
+      sd.appendChild(as);
+    }
     row.append(sp, meta, sd); box.appendChild(row);
     const lo = Math.min(...l.notes.map(x => x[2])), hi = Math.max(...l.notes.map(x => x[2])), mid = (lo + hi) / 2, half = Math.max(6, (hi - lo) / 2);
     requestAnimationFrame(() => drawRoll(cv, l, tEnd, Math.floor(mid - half), Math.ceil(mid + half), on ? SLOTVAR[s] : '--muted'));
@@ -270,7 +295,8 @@ function drawRoll(cv, l, tEnd, lo, hi, colVar) {
 
 function options() {
   const ids = chosenIds();
-  return { parts, chain: chainMode, sset: soundSet, pick: ids, grid: +$('grid').value || null, sound: ids.map(soundOf), bpm: parseFloat($('bpm').value) || null, range };
+  return { parts, chain: chainMode, sset: soundSet, pick: ids, grid: +$('grid').value || null, sound: ids.map(soundOf), bpm: parseFloat($('bpm').value) || null, range,
+           acc: isSid() && accuracy() >= 3 && !chainMode ? ids.map(accOf) : null };
 }
 let convSeq = 0;                                      // only the answer to the latest change is shown
 function update() {
@@ -289,7 +315,7 @@ function showResult(r, ids) {
   const left = A.lines.filter(l => !ids.includes(l.id) && !(l.in_chords && hasC)).length;
   $('bpmHelp').textContent = `The G2 master clock is set to ${r.g2bpm} BPM. Sync Ableton at ${r.g2bpm}.`;
   sum.innerHTML = (r.chain
-      ? `<p>${r.nbars} bars of 16 steps, played through ${r.used.map(n => 'ABCD'.slice(0, n).split('').join('→')).join(', then ')}${r.nperf > 1 ? ` (${r.nperf} performances)` : ''}, up to ${T.chain_capacity} bars per slot.</p>`
+      ? `<p>${r.nbars} bars of 16 steps, played through ${r.used.map(n => 'ABCD'.slice(0, n).split('').join('→')).join(', then ')}${r.nperf > 1 ? ` (${r.nperf} performances)` : ''}, up to ${r.cap || T.chain_capacity} bars per slot.</p>`
       : `<p>${r.nbars} bars of 16 steps${r.nperf > 1 ? `, split into ${r.nperf} performances of up to ${r.perPerf} bars` : ''}.</p>`) +
     r.report.filter(x => x.includes(' chords, one step')).map(x => `<p>${esc(x.replace(/ \(starts.*$/, ''))}.</p>`).join('') +
     r.report.filter(x => x.includes('follows the tune')).map(x => `<p>${esc(x.replace(/: \d+ notes; /, ': '))}.</p>`).join('') +

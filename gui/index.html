@@ -147,6 +147,7 @@ canvas.roll{display:block;width:100%;height:34px;margin-top:5px;border-radius:2p
 .pbtn svg{width:11px;height:11px}
 .pbtn[aria-pressed=true]{background:var(--led);color:#fff;box-shadow:0 0 8px var(--led)}
 .snd select{font-size:19px}
+.snd .accsel{display:block;margin-top:6px;font-size:15px}
 
 .summary{margin-top:14px;font-size:14.5px}
 .summary p{margin:0 0 4px}
@@ -214,10 +215,10 @@ canvas.roll{display:block;width:100%;height:34px;margin-top:5px;border-radius:2p
         <div class="field">
           <label for="sset">Sound set</label>
           <select id="sset">
-            <option value="classic">Classic</option>
+            <option value="classic">MIDI (classic)</option>
             <option value="sid">SID (C64)</option>
           </select>
-          <small>SID: a C64-style voice (triangle, saw, pulse with PWM, mixed, noise) through a 6581-style filter. SID files start on it. Chord slots keep the classic chord sounds.</small>
+          <small id="ssetHelp">SID: a C64-style voice (triangle, saw, pulse with PWM, mixed, noise) through a 6581-style filter. SID files start on it. Chord slots keep the classic chord sounds.</small>
         </div>
         <div class="field hidden" id="accField">
           <label for="acc">Accuracy</label>

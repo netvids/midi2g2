@@ -18,7 +18,7 @@ def sid_synth(V, FX, sound, buses=True, opts=None):
     opts (accuracy 3-4, see lanes.synth_opts): wave ('lane' = a Mux8-1
     picks the waveform from a lane, or a fixed waveform 0-4), ring (partner oscillator for ring mod / sync), pw ('lane'
     or a fixed raw level), filtered, res, modes (lp, bp, hp), cut ('lane' or a fixed raw cutoff), attack (ms of noise
-    at each note start). Returns the inputs the lanes connect to: wave_ctrl, pw_in, partner_pitch, cut_in."""
+    at each note start), adsr (amp envelope Attack, Decay, Sustain, Release). Returns the inputs the lanes connect to: wave_ctrl, pw_in, partner_pitch, cut_in."""
     o = opts or {}
     spec_v = [dict(x, type='Mux8-1', params={}, modes=[]) if x['name'] == 'WAVEFORM 1' and o.get('wave') == 'lane' else x for x in SPEC['voice']]
     cables = [c for c in SPEC['cables'] if not (o.get('attack') and c[1] == 'WAVEFORM 1' and c[3] == 'ENVELOPE 1')]
@@ -69,6 +69,8 @@ def sid_knobs(P, sy):
 def _apply(V, FX, vst, mods, o, tin, targets):
     """The accuracy 3-4 changes (see sid_synth). Settings taken from the tune apply to all 8 variations."""
     ext = {}
+    if o.get('adsr'):
+        for k, val in zip(('Attack', 'Decay', 'Sustain', 'Release'), o['adsr']): setp(getattr(mods['ENVELOPE 1'].params, k), val)
     w = mods['WAVEFORM 1']
     if o.get('wave') == 'lane':
         ext['wave_ctrl'] = [w.inputs.Ctrl]

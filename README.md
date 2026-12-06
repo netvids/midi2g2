@@ -101,7 +101,7 @@ Keep the terminal window open while you use the page; press **Ctrl+C** in it whe
 1. Drop a `.mid`, `.nsf`, `.nsfe` or `.sid` file onto the big display, or click it to choose one.
    Want something to try? Use the files in `examples/`.
 2. Choose which lines go to slots A–D and the mode (3 parts + control slot, 4 parts, or one line chained A→B→C→D).
-   Adjust the sound set (Classic or SID), grid, tempo or section if you like. For a SID file, the **Accuracy** menu
+   Adjust the sound set (MIDI / classic, SID or one of your own V2 synths), grid, tempo or section if you like. For a SID file, the **Accuracy** menu
    under the sound set chooses how closely the slots follow the tune (see [SID accuracy levels](#sid-accuracy-levels)).
 3. Press play to hear a preview, and change the choices until it sounds right.
 4. Press **Save G2 files**. You get a zip with the `.prf2` performance, one `.pch2` patch per slot and a
@@ -144,8 +144,9 @@ Long pieces are split into several numbered performances.
 | `--chain` | play ONE line across slots A→B→C→D, for longer pieces |
 | `--grid 4` | steps per beat: 2, 3, 4 (16ths), 6, 8 or 12. Default: chosen automatically |
 | `--sound 5` | starting sound 1–8 for every slot |
-| `--sounds sid` | sound set for melody and chained slots: `classic` or `sid` (C64-style). Default: `sid` for SID files, `classic` otherwise |
+| `--sounds sid` | sound set for melody and chained slots: `classic` (MIDI), `sid` (C64-style), or one of your synths by folder name, e.g. `--sounds "Sequential OB-6"` (`--synths` lists them). Default: `sid` for SID files, `classic` otherwise |
 | `--accuracy 3` | SID files: how closely to follow the tune, 1–4 (default 1). Higher levels fit fewer bars per performance; see [SID accuracy levels](#sid-accuracy-levels) |
+| `--slot-accuracy 4,1,3` | SID files at accuracy 3–4: a level per slot in slot order (1 = notes only, 3, 4; never above `--accuracy`) |
 | `--bends follow` | pitch bend: `main` (default), `follow` in semitone steps, or `off` |
 | `--start 32 --end 96` | convert only a section, in beats (quarter notes) from the start |
 | `--bpm 100` | override the file's tempo |
@@ -202,6 +203,13 @@ Run `python python/midi2g2.py --help` for the full list.
   warm saw, pluck, strings, bass) and **SID** (a C64-style oscillator with triangle, saw, pulse with PWM, mixed and
   noise waveforms, through a 6581-style low/band/high-pass filter in the FX area). SID files start on the SID set,
   everything else on Classic; either can be chosen. Chord slots use their own chord sounds.
+- **Your own synths as sound sets.** Every folder under `~/pdf/G2 Synths` (or the folder in the `MIDI2G2_SYNTHS`
+  environment variable) that holds a V2 performance (`<name> V2.prf2` or `V2b`, not the Unison / Stack ones) shows up
+  in the Sound set menu and in `--sounds`. The melody slots then play the synth's voice patch (slot A of that
+  performance) as one mono voice: its 8 variations, knob pages, CCs and morphs stay as they are; the sequencers replace
+  the keyboard (pitch, gate, velocity 100) and keyboard tracking. The synth's sequencer slot and EFFECT B are not used.
+  A synth voice needs about one G2 DSP, so two synth slots per performance fit best, and each performance holds fewer
+  bars (about 16). `python python/midi2g2.py --synths` lists what was found. Not tested on the G2 yet.
 
 ### SID accuracy levels
 
@@ -212,11 +220,12 @@ to the one before:
 |---|---|---|
 | 1 · Notes | the notes of the three voices (as before) | none |
 | 2 · Arp chords | fast arpeggios as real chords in a chord slot; notes start where their noise attack starts. A voice that is mostly arpeggios plays as its chords. Noise drums are skipped at every level, like MIDI drums | none, but a chord item uses a slot if you give it one |
-| 3 · Wave, PW, filter | each SID-voice slot follows the tune's waveform and pulse width per note, and its filter cutoff 4 times per bar; resonance, filter type, filter on/off and noise attacks are set from the tune | a lane of sequencers per thing the tune changes: a few bars fewer per performance |
+| 3 · Wave, PW, filter | each SID-voice slot follows the tune's waveform and pulse width per note, and its filter cutoff 4 times per bar; resonance, filter type, filter on/off, noise attacks and the amp envelope (the ADSR the voice uses most, as G2 envelope times) are set from the tune | a lane of sequencers per thing the tune changes: a few bars fewer per performance |
 | 4 · Sweeps, ring, sync | cutoff and pulse width every step when they sweep inside notes; ring mod and hard sync, with the partner voice's pitch played inside the slot | heavy: often about half the bars per performance |
 
 Higher levels add sequencers to the slots, so they fill up sooner: each performance holds fewer bars, and a song may
-need more performances. Levels 3 and 4 only add what the tune actually uses (a tune with no filter gets no filter
+need more performances. At level 3 or 4 each slot also gets its own **Accuracy** menu (or `--slot-accuracy 4,1,3`)
+to lower its level to 3 or to notes only: a slot that doesn't need the lanes then leaves room for more bars. Levels 3 and 4 only add what the tune actually uses (a tune with no filter gets no filter
 lane), and they use the SID sound set. In 1-track mode the slots follow the notes only. The page's preview plays the
 notes, not the lanes. Not tested on the hardware yet: please report how it sounds.
 
